@@ -1,6 +1,10 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [11.8.0]
+### Added
+- MAINT-45622: bump stream-legal-entity spec version
+
 ## [11.7.0]
 ### Added
 - MAINT-45622: `PhoneNumber` (used by `User.mobileNumber`) has optional `countryCode` (for example `+1`) and `countryIsoCode` (for example `US`) fields, matching `PartyPhoneNumber`. Stream does not use them yet; they are passed through for consumers such as bootstrap-engine.
