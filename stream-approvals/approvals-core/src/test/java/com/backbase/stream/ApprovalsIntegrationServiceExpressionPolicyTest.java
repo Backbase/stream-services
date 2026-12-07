@@ -28,6 +28,7 @@ import com.backbase.stream.legalentity.model.ServiceAgreement;
 import com.backbase.stream.service.AccessGroupService;
 import com.backbase.stream.service.ApprovalsIntegrationService;
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -135,7 +136,66 @@ class ApprovalsIntegrationServiceExpressionPolicyTest {
         StepVerifier.create(approvalsIntegrationService.createPolicy(policy))
             .expectErrorSatisfies(error -> assertThat(error)
                 .isInstanceOf(PolicyException.class)
-                .hasMessageContaining("'Level Z'"))
+                .hasMessageContaining("'Level Z'")
+                .hasCauseInstanceOf(IllegalArgumentException.class))
+            .verify();
+
+        verifyNoInteractions(managementPoliciesApi, policiesApi);
+    }
+
+    @Test
+    void shouldFailWithoutCallingApiWhenOperandIsNull() {
+        Policy policy = sequentialPolicy().scope("SYSTEM");
+        policy.getExpression().setOperands(Arrays.asList(unit("type-a"), null));
+
+        assertRejectedWithoutApiCall(policy, "has an empty node");
+    }
+
+    @Test
+    void shouldFailWithoutCallingApiWhenOperatorHasFewerThanTwoOperands() {
+        Policy policy = sequentialPolicy().scope("SYSTEM");
+        policy.getExpression().getOperands().get(0).operands(List.of(unit("type-a")));
+
+        assertRejectedWithoutApiCall(policy, "operator 'or' needs at least 2 operands");
+    }
+
+    @Test
+    void shouldFailWithoutCallingApiWhenScopeIsUnknown() {
+        Policy policy = sequentialPolicy().scope("local");
+
+        assertRejectedWithoutApiCall(policy, "Policy scope 'local' is not one of SYSTEM, LOCAL");
+    }
+
+    @Test
+    void shouldFailWithoutCallingApiWhenLocalScopeHasNoServiceAgreement() {
+        Policy policy = sequentialPolicy().scope("LOCAL");
+
+        assertRejectedWithoutApiCall(policy, "Policy scope LOCAL requires a serviceAgreementId");
+    }
+
+    @Test
+    void shouldCreateLocalExpressionPolicyWhenScopeIsAbsentAndServiceAgreementIsSet() {
+        Policy policy = sequentialPolicy().serviceAgreementId(SERVICE_AGREEMENT_EXTERNAL_ID);
+        when(accessGroupService.getServiceAgreementByExternalId(SERVICE_AGREEMENT_EXTERNAL_ID))
+            .thenReturn(Mono.just(new ServiceAgreement().internalId(SERVICE_AGREEMENT_INTERNAL_ID)));
+        PostPolicyServiceRequest expectedRequest = expectedRequest()
+            .scope(new PolicyLocalScope().serviceAgreementId(SERVICE_AGREEMENT_INTERNAL_ID));
+        when(managementPoliciesApi.postPolicy(expectedRequest))
+            .thenReturn(Mono.just(new PostPolicyServiceResponse().id(CREATED_POLICY_ID)));
+
+        StepVerifier.create(approvalsIntegrationService.createPolicy(policy))
+            .assertNext(created -> assertThat(created.getInternalId()).isEqualTo(CREATED_POLICY_ID))
+            .verifyComplete();
+    }
+
+    @Test
+    void shouldKeepServiceApiV2MappingErrorsUnchanged() {
+        Policy policyWithoutExpression = new Policy().name("Zero Approval policy").scope("local");
+
+        StepVerifier.create(approvalsIntegrationService.createPolicy(policyWithoutExpression))
+            .expectErrorSatisfies(error -> assertThat(error)
+                .isExactlyInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("No enum constant"))
             .verify();
 
         verifyNoInteractions(managementPoliciesApi, policiesApi);
@@ -178,13 +238,14 @@ class ApprovalsIntegrationServiceExpressionPolicyTest {
         Policy policy = sequentialPolicy().scope("SYSTEM");
         WebClientResponseException badRequest = new WebClientResponseException(
             HttpStatus.BAD_REQUEST.value(), "Bad Request", null,
-            "{\"key\":\"approval.api.error.sequential.disabled\"}".getBytes(), null);
+            "{\"key\":\"approval.api.CreatePolicy.SequentialPolicyRequiresSequentialEnabled\"}".getBytes(), null);
         when(managementPoliciesApi.postPolicy(any())).thenReturn(Mono.error(badRequest));
 
         StepVerifier.create(approvalsIntegrationService.createPolicy(policy))
             .expectErrorSatisfies(error -> {
                 assertThat(error).isInstanceOf(PolicyException.class).hasCause(badRequest);
-                assertThat(((PolicyException) error).getHttpResponse()).contains("sequential");
+                assertThat(((PolicyException) error).getHttpResponse())
+                    .contains("SequentialPolicyRequiresSequentialEnabled");
             })
             .verify();
     }
@@ -207,6 +268,7 @@ class ApprovalsIntegrationServiceExpressionPolicyTest {
         StepVerifier.create(approvalsIntegrationService.createPolicy(policy))
             .expectErrorSatisfies(error -> assertThat(error)
                 .isInstanceOf(PolicyException.class)
+                .hasMessageContaining("Rejected approval policy '" + POLICY_NAME + "'")
                 .hasMessageContaining(expectedMessage))
             .verify();
 

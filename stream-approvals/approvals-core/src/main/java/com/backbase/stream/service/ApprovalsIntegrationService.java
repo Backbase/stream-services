@@ -118,8 +118,6 @@ public class ApprovalsIntegrationService {
             .doOnError(WebClientResponseException.class, this::handleWebClientResponseException)
             .onErrorResume(WebClientResponseException.class, exception ->
                 Mono.error(new PolicyException(policy, "Failed to create Policy", exception)))
-            .onErrorMap(IllegalArgumentException.class, exception ->
-                new PolicyException(policy, "Invalid policy expression: " + exception.getMessage()))
             .onErrorStop();
     }
 
@@ -133,8 +131,8 @@ public class ApprovalsIntegrationService {
 
     private Mono<Policy> postExpressionPolicy(Policy inputPolicy) {
         if (managementPoliciesApi == null) {
-            return Mono.error(new PolicyException(inputPolicy,
-                "Policy with an expression requires the Approval Management Service API client"));
+            return rejectPolicy(inputPolicy,
+                "Policy with an expression requires the Approval Management Service API client", null);
         }
         if (!CollectionUtils.isEmpty(inputPolicy.getItems())
             || !CollectionUtils.isEmpty(inputPolicy.getLogicalItems())) {
@@ -142,6 +140,8 @@ public class ApprovalsIntegrationService {
                 inputPolicy.getName());
         }
         return Mono.fromCallable(() -> policyMapper.mapExpressionPolicy(inputPolicy))
+            .onErrorResume(IllegalArgumentException.class, exception ->
+                rejectPolicy(inputPolicy, "Invalid expression policy: " + exception.getMessage(), exception))
             .flatMap(managementPoliciesApi::postPolicy)
             .map(createdPolicyResponse -> {
                 log.info("Created approval policy: '{}' with identifier: [{}] from its expression.",
@@ -149,6 +149,12 @@ public class ApprovalsIntegrationService {
                 inputPolicy.setInternalId(createdPolicyResponse.getId());
                 return inputPolicy;
             });
+    }
+
+    private <T> Mono<T> rejectPolicy(Policy policy, String message, Throwable cause) {
+        String rejection = "Rejected approval policy '" + policy.getName() + "': " + message;
+        log.error("{}", rejection);
+        return Mono.error(new PolicyException(policy, rejection, cause));
     }
 
     private Policy mapCreatedPolicy(Policy inputPolicy, PostPolicyServiceApiResponse createdPolicyResponse) {

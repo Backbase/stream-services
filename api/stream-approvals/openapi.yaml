@@ -114,10 +114,12 @@ components:
           type: string
         logicalItems:
           type: array
+          description: Not used when the policy defines an expression; can be empty.
           items:
             $ref: '#/components/schemas/PolicyLogicalItem'
         items:
           type: array
+          description: Not used when the policy defines an expression; can be empty.
           items:
             $ref: '#/components/schemas/PolicyItem'
         expression:

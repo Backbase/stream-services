@@ -30,6 +30,8 @@ import org.mapstruct.MappingTarget;
 public interface PolicyMapper {
 
     String LOCAL_SCOPE = "LOCAL";
+    String SYSTEM_SCOPE = "SYSTEM";
+    int MIN_OPERANDS = 2;
 
     @Mapping(source = "name", target = "name")
     @Mapping(source = "description", target = "description")
@@ -76,26 +78,39 @@ public interface PolicyMapper {
     }
 
     /**
-     * Maps the bootstrap scope string to the scope object. Without a scope, a policy with a service agreement is
-     * local, matching how the Service API v2 path decides.
+     * Maps the bootstrap scope string to the scope object. Like Service API v2, it accepts only {@code SYSTEM} and
+     * {@code LOCAL}. Without a scope, a policy with a service agreement is local.
+     *
+     * @throws IllegalArgumentException when the scope is unknown, or a local policy has no service agreement
      */
     default PolicyScope mapPolicyScope(Policy policy) {
-        boolean local = Optional.ofNullable(policy.getScope())
-            .map(LOCAL_SCOPE::equalsIgnoreCase)
-            .orElse(policy.getServiceAgreementId() != null);
-        return local
-            ? new PolicyLocalScope().serviceAgreementId(policy.getServiceAgreementId())
-            : new PolicySystemScope();
+        String scope = Optional.ofNullable(policy.getScope())
+            .orElse(policy.getServiceAgreementId() != null ? LOCAL_SCOPE : SYSTEM_SCOPE);
+        if (SYSTEM_SCOPE.equals(scope)) {
+            return new PolicySystemScope();
+        }
+        if (!LOCAL_SCOPE.equals(scope)) {
+            throw new IllegalArgumentException(
+                "Policy scope '" + scope + "' is not one of " + SYSTEM_SCOPE + ", " + LOCAL_SCOPE);
+        }
+        if (policy.getServiceAgreementId() == null) {
+            throw new IllegalArgumentException("Policy scope " + LOCAL_SCOPE + " requires a serviceAgreementId");
+        }
+        return new PolicyLocalScope().serviceAgreementId(policy.getServiceAgreementId());
     }
 
     /**
      * Maps a policy expression tree recursively. A node with an operator is an operator node; a node with an
      * approval type is a unit node.
      *
-     * @throws IllegalArgumentException when a node is both or neither, a unit has operands or misses its count, or
-     *                                  an approval type is unresolved
+     * @throws IllegalArgumentException when a node is missing, is both or neither, an operator has fewer than two
+     *                                  operands, a unit has operands or misses its count, or an approval type is
+     *                                  unresolved
      */
     default PolicyExpressionDto mapPolicyExpression(PolicyExpression expression) {
+        if (expression == null) {
+            throw new IllegalArgumentException("Policy expression has an empty node");
+        }
         boolean operator = expression.getOperator() != null;
         boolean unit = expression.getApprovalTypeName() != null || expression.getApprovalTypeId() != null;
         if (operator == unit) {
@@ -107,10 +122,15 @@ public interface PolicyMapper {
     }
 
     private PolicyExpressionOperator mapOperator(PolicyExpression expression) {
+        List<PolicyExpression> operands = Optional.ofNullable(expression.getOperands())
+            .orElse(Collections.emptyList());
+        if (operands.size() < MIN_OPERANDS) {
+            throw new IllegalArgumentException("Policy expression operator '" + expression.getOperator().getValue()
+                + "' needs at least " + MIN_OPERANDS + " operands");
+        }
         return new PolicyExpressionOperator()
             .operatorType(PolicyExpressionOperatorType.fromValue(expression.getOperator().getValue()))
-            .operands(Optional.ofNullable(expression.getOperands()).orElse(Collections.emptyList())
-                .stream()
+            .operands(operands.stream()
                 .map(this::mapPolicyExpression)
                 .toList());
     }

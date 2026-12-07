@@ -60,9 +60,16 @@ An expression is a tree of nodes. Each node is either:
 - an operator node: `operator` (`and`, `or` or `then`) and at least two `operands`;
 - a unit node: `approvalTypeName` (or `approvalTypeId`) and `count`.
 
-A node with both an `operator` and an approval type, or with neither, is rejected, as is a unit with `operands` or
-without `count`. Approval-service validates the rest of the expression, for example that `then` is allowed for the
-business function the policy is assigned to.
+Stream rejects, before calling approval-service:
+
+- an empty node, or a node with both an `operator` and an approval type, or with neither;
+- an operator with fewer than two `operands`;
+- a unit with `operands` or without `count`;
+- a `scope` other than `SYSTEM` or `LOCAL`, or `LOCAL` without a `serviceAgreementId`.
+
+Approval-service validates the rest. A policy with `then` can only be created when sequential approvals are enabled
+in approval-service (on by default from approval-service 9.1.2), and it can only be assigned to business functions
+that support sequential approvals.
 
 ```
         policies:
