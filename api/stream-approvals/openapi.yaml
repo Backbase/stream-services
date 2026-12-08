@@ -98,6 +98,10 @@ components:
     Policy:
       type: object
       title: "Approval Policy configuration"
+      description: >-
+        Defines the required approvals with expression. A policy without expression and with empty items and
+        logicalItems requires no approvals. items and logicalItems are deprecated and must be empty when expression
+        is set.
       required:
         - items
         - logicalItems
@@ -114,12 +118,17 @@ components:
           type: string
         logicalItems:
           type: array
-          description: Not used when the policy defines an expression; can be empty.
+          deprecated: true
+          description: >-
+            Deprecated, use expression. Groups combined with OR; the items of each group are combined with AND.
+            Must be empty when expression is set.
           items:
             $ref: '#/components/schemas/PolicyLogicalItem'
         items:
           type: array
-          description: Not used when the policy defines an expression; can be empty.
+          deprecated: true
+          description: >-
+            Deprecated, use expression. Items combined with AND. Must be empty when expression is set.
           items:
             $ref: '#/components/schemas/PolicyItem'
         expression:
@@ -152,6 +161,8 @@ components:
     PolicyItem:
       type: object
       title: "Policy Item Configuration"
+      description: Deprecated, use PolicyExpression.
+      deprecated: true
       properties:
         approvalTypeId:
           $ref: '#/components/schemas/InternalIdentifier'
@@ -162,6 +173,8 @@ components:
     PolicyLogicalItem:
       type: object
       title: "Policy Logical Item Configuration"
+      description: Deprecated, use PolicyExpression.
+      deprecated: true
       properties:
         rank:
           type: number

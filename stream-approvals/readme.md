@@ -18,16 +18,13 @@ bootstrap:
         policies:
           - name: 4 eye policy
             description: Policy that requires approval from supervisor
-            logicalItems:
-              - rank: 1
-                items:
-                  - approvalTypeName: Supervisor
-                    numberOfApprovals: 1
-              - rank: 2
-                operator: OR
-                items:
-                  - approvalTypeName: HelpDesk
-                    numberOfApprovals: 2
+            expression:
+              operator: or
+              operands:
+                - approvalTypeName: Supervisor
+                  count: 1
+                - approvalTypeName: HelpDesk
+                  count: 2
         policyAssignments:
           - externalServiceAgreementId: sa_coutts-bank
             policyAssignmentItems:
@@ -48,28 +45,20 @@ bootstrap:
 
 ## Expression-based policies
 
-A policy can define an `expression` instead of `items` and `logicalItems`. Those two describe an OR of AND groups:
-`items` are combined with AND, and `logicalItems` combines its groups with OR and the `items` in each group with AND.
-Use `expression` for sequential approvals with `then` (one group approves first, then the next), which `items` and
-`logicalItems` can't describe, or to write nested expressions such as `(A or B) and C` directly. Policies with an
-`expression` are created through the Approval Management Service API
-(`POST /service-api/v1/approvals/management/policies`); all other policies keep using Service API v2.
+`expression` is the preferred way to define a policy. `items` and `logicalItems` are deprecated and will be removed in
+a future major version; policies that use them keep working, through Service API v2, until then.
+
+`items` and `logicalItems` describe an OR of AND groups: `items` are combined with AND, and `logicalItems` combines
+its groups with OR and the `items` in each group with AND. An `expression` can describe the same, and also sequential
+approvals with `then` (one group approves first, then the next) and nested expressions such as `(A or B) and C`.
+Policies with an `expression` are created through the Approval Management Service API
+(`POST /service-api/v1/approvals/management/policies`); all other policies keep using Service API v2. A policy without
+`expression`, `items` and `logicalItems` requires no approvals.
 
 An expression is a tree of nodes. Each node is either:
 
 - an operator node: `operator` (`and`, `or` or `then`) and at least two `operands`;
 - a unit node: `approvalTypeName` (or `approvalTypeId`) and `count`.
-
-Stream rejects, before calling approval-service:
-
-- an empty node, or a node with both an `operator` and an approval type, or with neither;
-- an operator with fewer than two `operands`;
-- a unit with `operands` or without `count`;
-- a `scope` other than `SYSTEM` or `LOCAL`, or `LOCAL` without a `serviceAgreementId`.
-
-Approval-service validates the rest. A policy with `then` can only be created when sequential approvals are enabled
-in approval-service (on by default from approval-service 9.1.2), and it can only be assigned to business functions
-that support sequential approvals.
 
 ```
         policies:
@@ -88,5 +77,35 @@ that support sequential approvals.
                   count: 1
 ```
 
-If a policy defines both an `expression` and `items` or `logicalItems`, the `expression` is used and the items are
-ignored with a warning.
+Stream rejects, before calling approval-service:
+
+- a policy with an `expression` and non-empty `items` or `logicalItems`;
+- an empty node, or a node with both an `operator` and an approval type, or with neither;
+- an operator with fewer than two `operands`;
+- a unit with `operands` or without `count`;
+- a `scope` other than `SYSTEM` or `LOCAL`, or `LOCAL` without a `serviceAgreementId`.
+
+Approval-service validates the rest. It also rejects an `expression` that is equivalent to an existing policy in the
+same scope, which Service API v2 allows; keep this in mind when converting `items` and `logicalItems`.
+
+### Sequential approvals in approval-service
+
+Two approval-service properties control policies with `then`:
+
+- `backbase.approvals.sequential.enabled`: whether such policies can be created. When it is `false`, creating one
+  fails with `approval.api.CreatePolicy.SequentialPolicyRequiresSequentialEnabled`.
+- `backbase.approvals.sequential.business-functions`: the business function names, matched case-insensitively, that
+  such policies can be assigned to. Assigning one to any other function fails with
+  `approval.api.PolicyAssignmentInvalidSequentialResource`.
+
+Up to approval-service 9.1.1 the defaults are `false` and an empty list. From 9.1.2 sequential approvals are enabled
+by default for a list of business functions such as `Assign Permissions` and `Manage Limits`; payment functions are
+not in it. Setting the list replaces the default:
+
+```
+backbase:
+  approvals:
+    sequential:
+      enabled: true
+      business-functions: Assign Permissions, Manage Limits
+```

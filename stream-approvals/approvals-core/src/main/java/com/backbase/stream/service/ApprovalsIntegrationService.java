@@ -130,14 +130,13 @@ public class ApprovalsIntegrationService {
     }
 
     private Mono<Policy> postExpressionPolicy(Policy inputPolicy) {
+        if (hasLegacyItems(inputPolicy)) {
+            return rejectPolicy(inputPolicy,
+                "Policy with an expression cannot also define items or logicalItems", null);
+        }
         if (managementPoliciesApi == null) {
             return rejectPolicy(inputPolicy,
                 "Policy with an expression requires the Approval Management Service API client", null);
-        }
-        if (!CollectionUtils.isEmpty(inputPolicy.getItems())
-            || !CollectionUtils.isEmpty(inputPolicy.getLogicalItems())) {
-            log.warn("Policy '{}' defines an expression; its items and logicalItems are ignored.",
-                inputPolicy.getName());
         }
         return Mono.fromCallable(() -> policyMapper.mapExpressionPolicy(inputPolicy))
             .onErrorResume(IllegalArgumentException.class, exception ->
@@ -149,6 +148,11 @@ public class ApprovalsIntegrationService {
                 inputPolicy.setInternalId(createdPolicyResponse.getId());
                 return inputPolicy;
             });
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean hasLegacyItems(Policy policy) {
+        return !CollectionUtils.isEmpty(policy.getItems()) || !CollectionUtils.isEmpty(policy.getLogicalItems());
     }
 
     private <T> Mono<T> rejectPolicy(Policy policy, String message, Throwable cause) {

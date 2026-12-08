@@ -25,7 +25,6 @@ import com.backbase.stream.legalentity.model.ServiceAgreement;
 import com.backbase.stream.service.AccessGroupService;
 import com.backbase.stream.service.ApprovalsIntegrationService;
 import com.backbase.stream.worker.model.TaskHistory;
-import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Path;
 import java.util.List;
@@ -39,8 +38,7 @@ class ApprovalSagaSequentialPolicyTest {
     private static final Path RESOURCES = Path.of("src/test/resources/sequential");
     private static final String MANAGEMENT_POLICY_ID = "management-policy-id";
 
-    private static final ObjectMapper MAPPER = new ObjectMapper()
-        .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ApprovalTypesApi approvalTypesApi = mock(ApprovalTypesApi.class);
     private final ApprovalTypeAssignmentsApi approvalTypeAssignmentsApi = mock(ApprovalTypeAssignmentsApi.class);

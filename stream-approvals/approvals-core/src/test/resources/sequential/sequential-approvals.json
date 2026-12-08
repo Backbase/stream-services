@@ -41,7 +41,7 @@
       "policyAssignmentItems": [
         {
           "externalServiceAgreementId": "example-corporate-sa",
-          "functions": [ "US Domestic Wire" ],
+          "functions": [ "Assign Permissions" ],
           "bounds": [ { "policyName": "Sequential policy" } ]
         }
       ]

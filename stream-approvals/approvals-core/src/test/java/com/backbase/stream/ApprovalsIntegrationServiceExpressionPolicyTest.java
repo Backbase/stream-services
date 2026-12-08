@@ -23,6 +23,7 @@ import com.backbase.stream.approval.model.Policy;
 import com.backbase.stream.approval.model.PolicyExpression;
 import com.backbase.stream.approval.model.PolicyExpression.OperatorEnum;
 import com.backbase.stream.approval.model.PolicyItem;
+import com.backbase.stream.approval.model.PolicyLogicalItem;
 import com.backbase.stream.exceptions.PolicyException;
 import com.backbase.stream.legalentity.model.ServiceAgreement;
 import com.backbase.stream.service.AccessGroupService;
@@ -115,17 +116,20 @@ class ApprovalsIntegrationServiceExpressionPolicyTest {
     }
 
     @Test
-    void shouldIgnoreItemsWhenPolicyAlsoDefinesExpression() {
+    void shouldFailWithoutCallingApiWhenPolicyDefinesExpressionAndItems() {
         Policy policy = sequentialPolicy().scope("SYSTEM")
             .items(List.of(new PolicyItem().approvalTypeId("type-a").numberOfApprovals(BigDecimal.ONE)));
-        when(managementPoliciesApi.postPolicy(expectedRequest().scope(new PolicySystemScope())))
-            .thenReturn(Mono.just(new PostPolicyServiceResponse().id(CREATED_POLICY_ID)));
 
-        StepVerifier.create(approvalsIntegrationService.createPolicy(policy))
-            .expectNextCount(1)
-            .verifyComplete();
+        assertRejectedWithoutApiCall(policy, "cannot also define items or logicalItems");
+    }
 
-        verifyNoInteractions(policiesApi);
+    @Test
+    void shouldFailWithoutCallingApiWhenPolicyDefinesExpressionAndLogicalItems() {
+        Policy policy = sequentialPolicy().scope("SYSTEM")
+            .logicalItems(List.of(new PolicyLogicalItem()
+                .items(List.of(new PolicyItem().approvalTypeId("type-a").numberOfApprovals(BigDecimal.ONE)))));
+
+        assertRejectedWithoutApiCall(policy, "cannot also define items or logicalItems");
     }
 
     @Test
