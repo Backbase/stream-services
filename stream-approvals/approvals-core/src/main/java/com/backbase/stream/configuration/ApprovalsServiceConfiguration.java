@@ -25,8 +25,14 @@ public class ApprovalsServiceConfiguration {
         PolicyAssignmentsApi policyAssignmentsApi, AccessGroupService  accessGroupService,
         ObjectProvider<com.backbase.dbs.approval.api.management.service.v1.PoliciesApi> managementPoliciesApi) {
 
+        com.backbase.dbs.approval.api.management.service.v1.PoliciesApi managementClient =
+            managementPoliciesApi.getIfAvailable();
+        if (managementClient == null) {
+            log.warn("No Approval Management Service API PoliciesApi bean is configured; "
+                + "policies with an expression will be rejected.");
+        }
         return new ApprovalsIntegrationService(approvalTypesApi, approvalTypeAssignmentsApi,
-            policiesApi, policyAssignmentsApi, accessGroupService, managementPoliciesApi.getIfAvailable());
+            policiesApi, policyAssignmentsApi, accessGroupService, managementClient);
     }
 
 }

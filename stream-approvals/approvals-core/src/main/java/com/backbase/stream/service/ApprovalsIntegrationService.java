@@ -99,7 +99,7 @@ public class ApprovalsIntegrationService {
     }
 
     public Mono<Policy> createPolicy(Policy policy) {
-        return Mono.just(policy)
+        return validateExpressionPolicy(policy)
             .flatMap(inputPolicy -> {
                 if (inputPolicy.getServiceAgreementId() == null) {
                     // Directly proceed with system policy creation
@@ -129,19 +129,25 @@ public class ApprovalsIntegrationService {
             .map(createdPolicyResponse -> mapCreatedPolicy(inputPolicy, createdPolicyResponse));
     }
 
-    private Mono<Policy> postExpressionPolicy(Policy inputPolicy) {
-        if (hasLegacyItems(inputPolicy)) {
-            return rejectPolicy(inputPolicy,
-                "Policy with an expression cannot also define items or logicalItems", null);
+    private Mono<Policy> validateExpressionPolicy(Policy policy) {
+        if (policy.getExpression() == null) {
+            return Mono.just(policy);
+        }
+        if (hasLegacyItems(policy)) {
+            return rejectPolicy(policy, "Policy with an expression cannot also define items or logicalItems", null);
         }
         if (managementPoliciesApi == null) {
-            return rejectPolicy(inputPolicy,
+            return rejectPolicy(policy,
                 "Policy with an expression requires the Approval Management Service API client", null);
         }
-        return Mono.fromCallable(() -> policyMapper.mapExpressionPolicy(inputPolicy))
+        return Mono.fromCallable(() -> policyMapper.mapExpressionPolicy(policy))
+            .thenReturn(policy)
             .onErrorResume(IllegalArgumentException.class, exception ->
-                rejectPolicy(inputPolicy, "Invalid expression policy: " + exception.getMessage(), exception))
-            .flatMap(managementPoliciesApi::postPolicy)
+                rejectPolicy(policy, "Invalid expression policy: " + exception.getMessage(), exception));
+    }
+
+    private Mono<Policy> postExpressionPolicy(Policy inputPolicy) {
+        return managementPoliciesApi.postPolicy(policyMapper.mapExpressionPolicy(inputPolicy))
             .map(createdPolicyResponse -> {
                 log.info("Created approval policy: '{}' with identifier: [{}] from its expression.",
                     inputPolicy.getName(), createdPolicyResponse.getId());

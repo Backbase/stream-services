@@ -99,9 +99,9 @@ components:
       type: object
       title: "Approval Policy configuration"
       description: >-
-        Defines the required approvals with expression. A policy without expression and with empty items and
-        logicalItems requires no approvals. items and logicalItems are deprecated and must be empty when expression
-        is set.
+        An approval policy. Its expression defines the approvals it requires; a policy without an expression, and
+        with empty items and logicalItems, requires no approvals. items and logicalItems are deprecated and must be
+        empty when expression is set.
       required:
         - items
         - logicalItems

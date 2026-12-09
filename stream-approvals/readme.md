@@ -77,12 +77,12 @@ An expression is a tree of nodes. Each node is either:
                   count: 1
 ```
 
-Stream rejects, before calling approval-service:
+Stream rejects, before any remote call:
 
 - a policy with an `expression` and non-empty `items` or `logicalItems`;
 - an empty node, or a node with both an `operator` and an approval type, or with neither;
 - an operator with fewer than two `operands`;
-- a unit with `operands` or without `count`;
+- a unit with `operands`, without `count`, or with a `count` below 1;
 - a `scope` other than `SYSTEM` or `LOCAL`, or `LOCAL` without a `serviceAgreementId`.
 
 Approval-service validates the rest. It also rejects an `expression` that is equivalent to an existing policy in the

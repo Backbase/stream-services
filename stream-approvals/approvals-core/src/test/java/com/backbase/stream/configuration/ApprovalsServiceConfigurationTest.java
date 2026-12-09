@@ -19,10 +19,14 @@ import com.backbase.stream.service.AccessGroupService;
 import com.backbase.stream.service.ApprovalsIntegrationService;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+@ExtendWith(OutputCaptureExtension.class)
 class ApprovalsServiceConfigurationTest {
 
     private final PoliciesApi policiesApi = mock(PoliciesApi.class);
@@ -30,7 +34,7 @@ class ApprovalsServiceConfigurationTest {
         mock(com.backbase.dbs.approval.api.management.service.v1.PoliciesApi.class);
 
     @Test
-    void shouldCreateExpressionPoliciesWhenManagementClientIsAvailable() {
+    void shouldCreateExpressionPoliciesWhenManagementClientIsAvailable(CapturedOutput output) {
         DefaultListableBeanFactory beanFactory = new DefaultListableBeanFactory();
         beanFactory.registerSingleton("managementPoliciesApi", managementPoliciesApi);
         when(managementPoliciesApi.postPolicy(any()))
@@ -39,12 +43,14 @@ class ApprovalsServiceConfigurationTest {
         StepVerifier.create(integrationService(beanFactory).createPolicy(expressionPolicy()))
             .assertNext(created -> assertThat(created.getInternalId()).isEqualTo("policy-id"))
             .verifyComplete();
+        assertThat(output).doesNotContain("No Approval Management Service API PoliciesApi bean is configured");
     }
 
     @Test
-    void shouldStartWithoutManagementClientAndRejectOnlyExpressionPolicies() {
+    void shouldStartWithoutManagementClientAndRejectOnlyExpressionPolicies(CapturedOutput output) {
         ApprovalsIntegrationService service = integrationService(new DefaultListableBeanFactory());
 
+        assertThat(output).contains("No Approval Management Service API PoliciesApi bean is configured");
         StepVerifier.create(service.createPolicy(expressionPolicy()))
             .expectErrorSatisfies(error -> assertThat(error)
                 .isInstanceOf(PolicyException.class)

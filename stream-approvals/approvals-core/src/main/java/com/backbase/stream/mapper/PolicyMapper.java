@@ -32,6 +32,7 @@ public interface PolicyMapper {
     String LOCAL_SCOPE = "LOCAL";
     String SYSTEM_SCOPE = "SYSTEM";
     int MIN_OPERANDS = 2;
+    int MIN_COUNT = 1;
 
     @Mapping(source = "name", target = "name")
     @Mapping(source = "description", target = "description")
@@ -104,8 +105,8 @@ public interface PolicyMapper {
      * approval type is a unit node.
      *
      * @throws IllegalArgumentException when a node is missing, is both or neither, an operator has fewer than two
-     *                                  operands, a unit has operands or misses its count, or an approval type is
-     *                                  unresolved
+     *                                  operands, a unit has operands or a missing count or a count below 1, or an
+     *                                  approval type is unresolved
      */
     default PolicyExpressionDto mapPolicyExpression(PolicyExpression expression) {
         if (expression == null) {
@@ -147,6 +148,10 @@ public interface PolicyMapper {
         if (expression.getCount() == null) {
             throw new IllegalArgumentException(
                 "Policy expression unit '" + expression.getApprovalTypeName() + "' is missing 'count'");
+        }
+        if (expression.getCount() < MIN_COUNT) {
+            throw new IllegalArgumentException("Policy expression unit '" + expression.getApprovalTypeName()
+                + "' needs a 'count' of at least " + MIN_COUNT);
         }
         return new PolicyExpressionUnit()
             .approvalTypeId(expression.getApprovalTypeId())

@@ -230,6 +230,23 @@ class ApprovalsIntegrationServiceExpressionPolicyTest {
     }
 
     @Test
+    void shouldFailWithoutCallingApiWhenUnitCountIsBelowOne() {
+        Policy policy = sequentialPolicy().scope("SYSTEM");
+        policy.getExpression().getOperands().get(1).count(0);
+
+        assertRejectedWithoutApiCall(policy, "needs a 'count' of at least 1");
+    }
+
+    @Test
+    void shouldRejectInvalidLocalExpressionPolicyBeforeLookingUpServiceAgreement() {
+        Policy policy = sequentialPolicy().scope("LOCAL").serviceAgreementId(SERVICE_AGREEMENT_EXTERNAL_ID);
+        policy.getExpression().getOperands().get(1).count(null);
+
+        assertRejectedWithoutApiCall(policy, "is missing 'count'");
+        verifyNoInteractions(accessGroupService);
+    }
+
+    @Test
     void shouldFailWithoutCallingApiWhenUnitMissesCount() {
         Policy policy = sequentialPolicy().scope("SYSTEM");
         policy.getExpression().getOperands().get(1).count(null);
