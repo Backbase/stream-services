@@ -162,9 +162,9 @@ public class ApprovalsIntegrationService {
     }
 
     private <T> Mono<T> rejectPolicy(Policy policy, String message, Throwable cause) {
-        String rejection = "Rejected approval policy '" + policy.getName() + "': " + message;
-        log.error("{}", rejection);
-        return Mono.error(new PolicyException(policy, rejection, cause));
+        log.error("Rejected approval policy '{}': {}.", policy.getName(), message, cause);
+        return Mono.error(
+            new PolicyException(policy, "Rejected approval policy '" + policy.getName() + "': " + message, cause));
     }
 
     private Policy mapCreatedPolicy(Policy inputPolicy, PostPolicyServiceApiResponse createdPolicyResponse) {

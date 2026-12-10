@@ -105,8 +105,8 @@ public interface PolicyMapper {
      * approval type is a unit node.
      *
      * @throws IllegalArgumentException when a node is missing, is both or neither, an operator has fewer than two
-     *                                  operands, a unit has operands or a missing count or a count below 1, or an
-     *                                  approval type is unresolved
+     *                                  operands or has a count, a unit has operands or a missing count or a count
+     *                                  below 1, or an approval type is unresolved
      */
     default PolicyExpressionDto mapPolicyExpression(PolicyExpression expression) {
         if (expression == null) {
@@ -129,6 +129,10 @@ public interface PolicyMapper {
             throw new IllegalArgumentException("Policy expression operator '" + expression.getOperator().getValue()
                 + "' needs at least " + MIN_OPERANDS + " operands");
         }
+        if (expression.getCount() != null) {
+            throw new IllegalArgumentException(
+                "Policy expression operator '" + expression.getOperator().getValue() + "' cannot have 'count'");
+        }
         return new PolicyExpressionOperator()
             .operatorType(PolicyExpressionOperatorType.fromValue(expression.getOperator().getValue()))
             .operands(operands.stream()
@@ -141,16 +145,17 @@ public interface PolicyMapper {
             throw new IllegalArgumentException(
                 "Approval type '" + expression.getApprovalTypeName() + "' could not be resolved to an id");
         }
+        String approvalType = Optional.ofNullable(expression.getApprovalTypeName())
+            .orElse(expression.getApprovalTypeId());
         if (expression.getOperands() != null && !expression.getOperands().isEmpty()) {
             throw new IllegalArgumentException(
-                "Policy expression unit '" + expression.getApprovalTypeName() + "' cannot have 'operands'");
+                "Policy expression unit '" + approvalType + "' cannot have 'operands'");
         }
         if (expression.getCount() == null) {
-            throw new IllegalArgumentException(
-                "Policy expression unit '" + expression.getApprovalTypeName() + "' is missing 'count'");
+            throw new IllegalArgumentException("Policy expression unit '" + approvalType + "' is missing 'count'");
         }
         if (expression.getCount() < MIN_COUNT) {
-            throw new IllegalArgumentException("Policy expression unit '" + expression.getApprovalTypeName()
+            throw new IllegalArgumentException("Policy expression unit '" + approvalType
                 + "' needs a 'count' of at least " + MIN_COUNT);
         }
         return new PolicyExpressionUnit()

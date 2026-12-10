@@ -81,7 +81,7 @@ Stream rejects, before any remote call:
 
 - a policy with an `expression` and non-empty `items` or `logicalItems`;
 - an empty node, or a node with both an `operator` and an approval type, or with neither;
-- an operator with fewer than two `operands`;
+- an operator with fewer than two `operands`, or with a `count`;
 - a unit with `operands`, without `count`, or with a `count` below 1;
 - a `scope` other than `SYSTEM` or `LOCAL`, or `LOCAL` without a `serviceAgreementId`.
 

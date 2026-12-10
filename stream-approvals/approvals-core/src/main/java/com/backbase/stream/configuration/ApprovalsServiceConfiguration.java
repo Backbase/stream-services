@@ -28,8 +28,8 @@ public class ApprovalsServiceConfiguration {
         com.backbase.dbs.approval.api.management.service.v1.PoliciesApi managementClient =
             managementPoliciesApi.getIfAvailable();
         if (managementClient == null) {
-            log.warn("No Approval Management Service API PoliciesApi bean is configured; "
-                + "policies with an expression will be rejected.");
+            log.warn("The Approval Management Service API client is not configured; policies with an expression "
+                + "will be rejected.");
         }
         return new ApprovalsIntegrationService(approvalTypesApi, approvalTypeAssignmentsApi,
             policiesApi, policyAssignmentsApi, accessGroupService, managementClient);

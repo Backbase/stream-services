@@ -43,14 +43,14 @@ class ApprovalsServiceConfigurationTest {
         StepVerifier.create(integrationService(beanFactory).createPolicy(expressionPolicy()))
             .assertNext(created -> assertThat(created.getInternalId()).isEqualTo("policy-id"))
             .verifyComplete();
-        assertThat(output).doesNotContain("No Approval Management Service API PoliciesApi bean is configured");
+        assertThat(output).doesNotContain("The Approval Management Service API client is not configured");
     }
 
     @Test
     void shouldStartWithoutManagementClientAndRejectOnlyExpressionPolicies(CapturedOutput output) {
         ApprovalsIntegrationService service = integrationService(new DefaultListableBeanFactory());
 
-        assertThat(output).contains("No Approval Management Service API PoliciesApi bean is configured");
+        assertThat(output).contains("The Approval Management Service API client is not configured");
         StepVerifier.create(service.createPolicy(expressionPolicy()))
             .expectErrorSatisfies(error -> assertThat(error)
                 .isInstanceOf(PolicyException.class)

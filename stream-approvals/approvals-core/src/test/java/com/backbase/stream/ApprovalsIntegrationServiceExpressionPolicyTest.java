@@ -36,12 +36,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 class ApprovalsIntegrationServiceExpressionPolicyTest {
 
     private static final String POLICY_NAME = "Level A or Level B, then Level C";
@@ -226,7 +228,23 @@ class ApprovalsIntegrationServiceExpressionPolicyTest {
         Policy policy = sequentialPolicy().scope("SYSTEM");
         policy.getExpression().getOperands().get(1).operands(List.of(unit("type-a"), unit("type-b")));
 
-        assertRejectedWithoutApiCall(policy, "cannot have 'operands'");
+        assertRejectedWithoutApiCall(policy, "unit 'type-c' cannot have 'operands'");
+    }
+
+    @Test
+    void shouldNameUnitByApprovalTypeNameWhenSet() {
+        Policy policy = sequentialPolicy().scope("SYSTEM");
+        policy.getExpression().getOperands().get(1).approvalTypeName("Level C").count(null);
+
+        assertRejectedWithoutApiCall(policy, "unit 'Level C' is missing 'count'");
+    }
+
+    @Test
+    void shouldFailWithoutCallingApiWhenOperatorHasCount() {
+        Policy policy = sequentialPolicy().scope("SYSTEM");
+        policy.getExpression().getOperands().get(0).count(2);
+
+        assertRejectedWithoutApiCall(policy, "operator 'or' cannot have 'count'");
     }
 
     @Test
@@ -234,7 +252,19 @@ class ApprovalsIntegrationServiceExpressionPolicyTest {
         Policy policy = sequentialPolicy().scope("SYSTEM");
         policy.getExpression().getOperands().get(1).count(0);
 
-        assertRejectedWithoutApiCall(policy, "needs a 'count' of at least 1");
+        assertRejectedWithoutApiCall(policy, "unit 'type-c' needs a 'count' of at least 1");
+    }
+
+    @Test
+    void shouldLogRejectionWithItsCause(CapturedOutput output) {
+        Policy policy = sequentialPolicy().scope("SYSTEM");
+        policy.getExpression().getOperands().get(1).count(null);
+
+        assertRejectedWithoutApiCall(policy, "is missing 'count'");
+        assertThat(output)
+            .contains("Rejected approval policy '" + POLICY_NAME + "': Invalid expression policy: "
+                + "Policy expression unit 'type-c' is missing 'count'.")
+            .contains("java.lang.IllegalArgumentException");
     }
 
     @Test
@@ -251,7 +281,7 @@ class ApprovalsIntegrationServiceExpressionPolicyTest {
         Policy policy = sequentialPolicy().scope("SYSTEM");
         policy.getExpression().getOperands().get(1).count(null);
 
-        assertRejectedWithoutApiCall(policy, "is missing 'count'");
+        assertRejectedWithoutApiCall(policy, "unit 'type-c' is missing 'count'");
     }
 
     @Test
