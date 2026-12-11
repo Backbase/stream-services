@@ -43,6 +43,9 @@ jobs:
   main:
     needs: changes
     if: needs.changes.outputs.source == 'true'
+    # Pushes (master, develop, support/**) upload to repo.backbase.com, so they run as a deployment to this
+    # environment. PRs get an empty name, which means no environment: it only allows protected branches.
+    environment: ${{ github.event_name == 'push' && 'Backbase Artifactory' || '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
