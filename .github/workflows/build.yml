@@ -190,3 +190,13 @@ jobs:
           REPO_USERNAME: ${{ secrets.REPO_USERNAME }}
           REPO_PASSWORD: ${{ secrets.REPO_PASSWORD }}
         run: mvn -B clean deploy -Pdocker-image,no-latest-tag -Dmaven.test.skip=true -Ddocker.default.tag=${{ env.DOCKER_TAG_VERSION }} -Ddocker.repo.url=repo.backbase.com -Ddocker.repo.project=backbase-stream-images -Djib.to.auth.username="$REPO_USERNAME" -Djib.to.auth.password="$REPO_PASSWORD" -DaltDeploymentRepository=backbase::default::https://repo.backbase.com/backbase-stream-releases/
+
+      # Runs after the upload so a release only exists once its artifacts do. The body is this version's
+      # CHANGELOG.md section, followed by GitHub's generated list of merged PRs.
+      - name: Create GitHub release
+        if: "(contains(github.ref, 'master') || contains(github.ref, 'support/')) && env.NEW_VERSION != null"
+        env:
+          GH_TOKEN: ${{ secrets.STREAM_BOT_TOKEN }}
+        run: |
+          awk -v v="## [${NEW_VERSION}]" '$0 == v {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release create "$NEW_VERSION" --verify-tag --title "v${NEW_VERSION}" --generate-notes --notes-file "$RUNNER_TEMP/notes.md"
