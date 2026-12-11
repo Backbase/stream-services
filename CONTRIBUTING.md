@@ -11,6 +11,7 @@ You are welcome to provide bug fixes and new features in the form of pull reques
 - After your pull request gets approved and integrated, then **GitHub actions will bump** the `MINOR` version and deploy it to Backbase maven repository. *(e.g. 2.45.0 -> 2.46.0)*
     * For small fixes and patches utilize the `hotfix/` branch prefix, so once it is integrated the pipelines will automatically bump the `PATCH` version instead of the `MINOR`. *(e.g. 2.46.0 -> 2.46.1)*
     * Always use `hotfix/` branches for creating PRs to [`support/` branches](https://gitversion.net/docs/learn/branching-strategies/gitflow/examples#support-branches).
+    * PRs that only change documentation or other files the Maven build doesn't read skip the build, the version bump and the deploy. Those changes ship with the next release. The ignored paths are listed in the `changes` job of [build.yml](.github/workflows/build.yml).
 ### Support Branch Example
 #### Create support branch
 ```shell
