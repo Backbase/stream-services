@@ -11,8 +11,38 @@ permissions:
   contents: read
   pull-requests: read
 jobs:
-  main:
+  # Decides whether the build is needed. The workflow always triggers (no paths filter) so that
+  # `main` reports Skipped, which GitHub counts as passing for a required check, instead of never reporting.
+  changes:
     if: "!contains(github.event.head_commit.message, '[skip bump]') && !contains(github.event.head_commit.message, 'nobump/')"
+    runs-on: ubuntu-latest
+    outputs:
+      source: ${{ steps.diff.outputs.source }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Detect source changes
+        id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        # Paths Maven never reads are ignored; anything else (including new folders) triggers the build.
+        # Fails open: an unknown base (new branch, force push) builds.
+        run: |
+          if git cat-file -e "${BASE}^{commit}" 2>/dev/null \
+            && git diff --quiet "${BASE}...${HEAD}" -- . ':!*.md' ':!docs' ':!LICENSE.txt' ':!.github' ':!e2e-tests' ':!helm' \
+            && git diff --quiet "${BASE}...${HEAD}" -- .github/workflows/build.yml; then
+            echo "source=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "source=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  main:
+    needs: changes
+    if: needs.changes.outputs.source == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
