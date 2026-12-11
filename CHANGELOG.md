@@ -1,6 +1,17 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [11.9.0]
+### Added
+- Approvals: policies can define an `expression` (operators `and`, `or`, `then`), for example sequential approval
+  policies. These policies are created through the Approval Management Service API v1; policies without an
+  `expression` keep using Service API v2 unchanged. A policy with an `expression` and non-empty `items` or
+  `logicalItems` is rejected. Unlike Service API v2, approval-service rejects an `expression` that is equivalent to an
+  existing policy in the same scope.
+### Deprecated
+- Approvals: `Policy.items`, `Policy.logicalItems`, `PolicyItem` and `PolicyLogicalItem` are deprecated in favour of
+  `Policy.expression`, and will be removed in a future major version.
+
 ## [11.8.0]
 ### Added
 - MAINT-45622: bump stream-legal-entity spec version

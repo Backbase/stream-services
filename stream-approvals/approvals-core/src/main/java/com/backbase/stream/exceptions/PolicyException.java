@@ -16,6 +16,13 @@ public class PolicyException extends RuntimeException {
         this.message = message;
     }
 
+    public PolicyException(Policy policy, String message, Throwable cause) {
+        super(message, cause);
+        httpResponse = null;
+        this.policy = policy;
+        this.message = message;
+    }
+
     public String getHttpResponse() {
         return httpResponse;
     }

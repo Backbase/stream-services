@@ -98,6 +98,10 @@ components:
     Policy:
       type: object
       title: "Approval Policy configuration"
+      description: >-
+        An approval policy. Its expression defines the approvals it requires; a policy without an expression, and
+        with empty items and logicalItems, requires no approvals. items and logicalItems are deprecated and must be
+        empty when expression is set.
       required:
         - items
         - logicalItems
@@ -114,15 +118,51 @@ components:
           type: string
         logicalItems:
           type: array
+          deprecated: true
+          description: >-
+            Deprecated, use expression. Groups combined with OR; the items of each group are combined with AND.
+            Must be empty when expression is set.
           items:
             $ref: '#/components/schemas/PolicyLogicalItem'
         items:
           type: array
+          deprecated: true
+          description: >-
+            Deprecated, use expression. Items combined with AND. Must be empty when expression is set.
           items:
             $ref: '#/components/schemas/PolicyItem'
+        expression:
+          $ref: '#/components/schemas/PolicyExpression'
+    PolicyExpression:
+      type: object
+      title: "Policy Expression Configuration"
+      description: >-
+        Expression tree of a policy. A node is either an operator node, with operator and at least two
+        operands, or a unit node, with approvalTypeName (or approvalTypeId) and count. A node that has both
+        or neither is rejected.
+      properties:
+        operator:
+          type: string
+          enum:
+            - and
+            - or
+            - then
+        operands:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicyExpression'
+        approvalTypeId:
+          $ref: '#/components/schemas/InternalIdentifier'
+        approvalTypeName:
+          type: string
+        count:
+          type: integer
+          minimum: 1
     PolicyItem:
       type: object
       title: "Policy Item Configuration"
+      description: Deprecated, use PolicyExpression.
+      deprecated: true
       properties:
         approvalTypeId:
           $ref: '#/components/schemas/InternalIdentifier'
@@ -133,6 +173,8 @@ components:
     PolicyLogicalItem:
       type: object
       title: "Policy Logical Item Configuration"
+      description: Deprecated, use PolicyExpression.
+      deprecated: true
       properties:
         rank:
           type: number
