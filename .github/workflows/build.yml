@@ -58,7 +58,19 @@ jobs:
         with:
           java-version: 25
           distribution: temurin
-          cache: maven
+
+      # Not setup-java's `cache: maven`: its key is an exact pom.xml hash with no fallback, and every release
+      # rewrites the version in all poms (in a [skip bump] commit that never builds), so it never hit.
+      # restore-keys falls back to the newest cache, so only new dependencies get downloaded.
+      # ponytail: the restored cache is never pruned and grows over time; delete it from the Actions cache page if it bloats.
+      - name: Cache Maven repository
+        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/com/backbase/stream
+          key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: ${{ runner.os }}-maven-
 
       - name: Cache SonarCloud packages
         uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
@@ -133,11 +145,26 @@ jobs:
 
       - name: Build Stream Services
         env:
+          REPO_USERNAME: ${{ secrets.REPO_USERNAME }}
+          REPO_PASSWORD: ${{ secrets.REPO_PASSWORD }}
+        run: mvn -B verify
+
+      # Uploads the analysis only (no quality gate wait; SonarCloud reports the gate on the PR itself),
+      # so a SonarCloud outage must not fail the build. Retries cover its intermittent errors.
+      - name: Sonar analysis
+        continue-on-error: true
+        env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # Needed to get PR information, if any
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           REPO_USERNAME: ${{ secrets.REPO_USERNAME }}
           REPO_PASSWORD: ${{ secrets.REPO_PASSWORD }}
-        run: mvn -B verify org.sonarsource.scanner.maven:sonar-maven-plugin:sonar
+        run: |
+          for attempt in 1 2 3; do
+            mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar && exit 0
+            echo "::warning::Sonar analysis attempt ${attempt} failed"
+            sleep 30
+          done
+          exit 1
 
       - name: Commit files
         if: "contains(github.ref, 'master') || contains(github.ref, 'support/')"
