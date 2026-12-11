@@ -1,10 +1,10 @@
-# Copilot Instructions — Backbase Stream Services
+# AGENTS.md — Backbase Stream Services
 
 ## Project Basics
 
-- **Java 21 / Spring Boot** multi-module Maven mono-repo.
+- **Java / Spring Boot** multi-module Maven mono-repo. Java, Spring Boot and dependency versions come from the root `pom.xml`: read them there.
 - **Fully reactive** — use `Mono`/`Flux` (Project Reactor) for all service calls. Never use blocking calls in production code.
-- Parent POM: `com.backbase.buildingblocks:backbase-parent:20.0.0`. BOM: `backbase-bom`.
+- Parent POM: `com.backbase.buildingblocks:backbase-parent`. BOM: `backbase-bom`.
 
 ## Core Architecture Pattern
 
@@ -27,7 +27,7 @@ public Mono<MyTask> executeTask(MyTask streamTask) {
 
 ## Code Style & Conventions
 
-- **Lombok everywhere**: annotate classes with `@Slf4j`, `@RequiredArgsConstructor`, `@Data`. Do not write manual getters/setters/constructors when Lombok suffices. See `lombok.config` for project settings (`addConstructorProperties=true`).
+- **Lombok everywhere**: annotate classes with `@Slf4j`, `@RequiredArgsConstructor`, `@Data`. Do not write manual getters/setters/constructors when Lombok suffices. See `lombok.config` for project settings.
 - **MapStruct for model mapping**: define `@Mapper` interfaces to convert between DBS API models, stream models, and composition API models. Access via `Mappers.getMapper(MyMapper.class)` or Spring injection with `componentModel = "spring"`.
 - **No component scanning**: modules wire beans via `@Configuration` + `@Import(...)` chains. When adding a new service bean, register it in the module's `*Configuration` class and `@Import` it where needed.
 - **DBS clients extend `CompositeApiClientConfig`** with a `@ConfigurationProperties("backbase.communication.services.<name>")` prefix. All are assembled in `DbsApiClientsAutoConfiguration`.
@@ -53,7 +53,7 @@ public Mono<MyTask> executeTask(MyTask streamTask) {
 
 ```bash
 # Fast full build (no tests)
-mvn clean install -DskipTest -Dmaven.test.skip=true
+mvn clean install -Dmaven.test.skip=true
 
 # Single module with upstream dependencies
 mvn clean install -pl stream-legal-entity/legal-entity-core -am
@@ -98,29 +98,6 @@ class MyConfigTest {
 | Shared ingestion models | `stream-models/legal-entity-model/` |
 | Composition services (deployable apps) | `stream-compositions/services/` |
 | OpenAPI specs | `api/`, `stream-compositions/api/` |
-
-## Skills Reference
-
-Before generating or modifying code, **read the relevant skill file** from `.github/skills/` and follow its rules exactly. Each skill is authoritative for its domain.
-
-| Task / Domain | Skill File to Read |
-|---|---|
-| Build commands, adding modules, POM hierarchy, versioning | `.github/skills/stream-build-and-modules/SKILL.md` |
-| Creating or modifying a Saga / StreamTask | `.github/skills/stream-saga-development/SKILL.md` |
-| Reactive `Mono`/`Flux` pipelines, error handling, parallel ops | `.github/skills/stream-reactive-patterns/SKILL.md` |
-| Spring `@Configuration` / `@Import` / `@Bean` wiring | `.github/skills/stream-spring-wiring/SKILL.md` |
-| Adding or configuring a DBS API client (`CompositeApiClientConfig`) | `.github/skills/stream-dbs-client-config/SKILL.md` |
-| MapStruct mappers (`@Mapper`, `@Mapping`, model conversion) | `.github/skills/stream-mapstruct-mapping/SKILL.md` |
-| Composition services (REST endpoints, integration APIs, events) | `.github/skills/stream-composition-services/SKILL.md` |
-| Writing unit / integration tests (JUnit 5, Mockito, StepVerifier) | `.github/skills/stream-testing-patterns/SKILL.md` |
-
-**Rules for code generation:**
-
-1. **Identify** which skill(s) apply to the task being performed.
-2. **Read** the matching `SKILL.md` file(s) in full before writing any code.
-3. **Follow** every rule listed in the `## Rules` section of each skill — they override general conventions when they conflict.
-4. When multiple skills apply (e.g., new saga + new DBS client + tests), read all relevant skill files.
-5. Do **not** skip skill files for "simple" changes — even small edits must conform to the skill's patterns.
 
 ## PR Checklist
 
