@@ -1,7 +1,6 @@
 package com.backbase.stream.investment.service;
 
 import com.backbase.investment.api.service.v1.InvestmentProductsApi;
-import com.backbase.investment.api.service.v1.model.InvestorModelPortfolio;
 import com.backbase.investment.api.service.v1.model.PaginatedPortfolioProductList;
 import com.backbase.investment.api.service.v1.model.PortfolioProduct;
 import com.backbase.investment.api.service.v1.model.ProductTypeEnum;
@@ -11,8 +10,6 @@ import com.backbase.stream.investment.InvestmentData;
 import com.backbase.stream.investment.ModelPortfolio;
 import com.backbase.stream.investment.ProductPortfolio;
 import com.backbase.stream.investment.service.resttemplate.InvestmentRestProductPortfolioService;
-import com.backbase.stream.investment.service.resttemplate.RestTemplateModelPortfolioMapper;
-import java.time.Duration;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -21,15 +18,13 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.mapstruct.factory.Mappers;
+import org.springframework.http.HttpStatus;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-import reactor.util.retry.Retry;
 
 /**
  * Service wrapper around {@link InvestmentProductsApi} and {@link InvestmentRestProductPortfolioService} providing
@@ -48,7 +43,6 @@ import reactor.util.retry.Retry;
  * </ul>
  */
 @Slf4j
-@RequiredArgsConstructor
 public class InvestmentPortfolioProductService {
 
     private static final Comparator<PortfolioProduct> BY_ORDER =
@@ -58,8 +52,18 @@ public class InvestmentPortfolioProductService {
     private final IngestConfigProperties config;
     private final InvestmentModelPortfolioService modelPortfolioService;
     private final InvestmentRestProductPortfolioService investmentRestProductPortfolioService;
-    private final RestTemplateModelPortfolioMapper modelPortfolioMapper =
-        Mappers.getMapper(RestTemplateModelPortfolioMapper.class);
+    private final InvestmentPortfolioProductDocumentService investmentPortfolioProductDocumentService;
+
+    public InvestmentPortfolioProductService(InvestmentProductsApi productsApi, IngestConfigProperties config,
+        InvestmentModelPortfolioService modelPortfolioService,
+        InvestmentRestProductPortfolioService investmentRestProductPortfolioService,
+        InvestmentPortfolioProductDocumentService investmentPortfolioProductDocumentService) {
+        this.productsApi = productsApi;
+        this.config = config;
+        this.modelPortfolioService = modelPortfolioService;
+        this.investmentRestProductPortfolioService = investmentRestProductPortfolioService;
+        this.investmentPortfolioProductDocumentService = investmentPortfolioProductDocumentService;
+    }
 
     /**
      * Creates or updates an investment product (portfolio product) for the given arrangement.
@@ -88,13 +92,20 @@ public class InvestmentPortfolioProductService {
             .flatMap(p -> listExistingPortfolioProducts(p)
                 .flatMap(existingProduct -> updateExistingPortfolioProduct(existingProduct, p, investmentData))
                 .switchIfEmpty(Mono.defer(() -> createPortfolioProductWithModel(p, investmentData)))
+                .flatMap(product -> investmentPortfolioProductDocumentService.linkProductDocuments(p, product))
                 .doOnSuccess(product -> log.info(
                     "Successfully upserted portfolio product: uuid={}, name={}, engine={}, productType={}, model={}",
                     product.getUuid(), product.getName(), product.getAdviceEngine(), product.getProductType(),
                     Optional.ofNullable(product.getModelPortfolio())
-                        .map(InvestorModelPortfolio::getName).orElse("")))
+                        .map(mp -> mp.getName()).orElse("")))
                 .doOnError(throwable -> log.error("Failed to upsert portfolio product: name={}, productType={}",
                     p.getName(), p.getProductType(), throwable))
+                .onErrorResume(throwable -> {
+                    log.warn("Skipping portfolio product upsert, continuing with remaining products: name={}, "
+                        + "externalId={}, productType={}",
+                        p.getName(), p.getExternalId(), p.getProductType(), throwable);
+                    return Mono.empty();
+                })
             )
             .collectList()
             .map(products -> {
@@ -117,8 +128,7 @@ public class InvestmentPortfolioProductService {
                 Mono<ModelPortfolio> modelPortfolio = upsertPortfolioModel(pp);
                 return modelPortfolio
                     .map(mp -> {
-                        InvestorModelPortfolio mappedModelPortfolio = modelPortfolioMapper.map(mp);
-                        pp.setModelPortfolio(mappedModelPortfolio);
+                        pp.setModelPortfolio(mp);
                         return pp;
                     })
                     .switchIfEmpty(Mono.just(pp));
@@ -127,7 +137,7 @@ public class InvestmentPortfolioProductService {
     }
 
     private Mono<ModelPortfolio> upsertPortfolioModel(ProductPortfolio pp) {
-        InvestorModelPortfolio modelPortfolio = pp.getModelPortfolio();
+        ModelPortfolio modelPortfolio = pp.getModelPortfolio();
         if (modelPortfolio == null) {
             return Mono.empty();
         }
@@ -143,7 +153,7 @@ public class InvestmentPortfolioProductService {
                         + "productType={}, model={}, arrangementName={}",
                     product.getUuid(), product.getName(), product.getAdviceEngine(), product.getProductType(),
                     Optional.ofNullable(product.getModelPortfolio())
-                        .map(InvestorModelPortfolio::getName).orElse(""),
+                        .map(mp -> mp.getName()).orElse(""),
                     arrangement.getName());
                 arrangement.setInvestmentProductId(product.getUuid());
             }));
@@ -173,19 +183,55 @@ public class InvestmentPortfolioProductService {
         return typeProducts.stream().min(BY_ORDER);
     }
 
+    /**
+     * De-duplicates ingest templates before upsert. Uses {@code external_id} when present so rows with the same
+     * display name but different stable ids are all processed; otherwise de-duplicates by name (last wins).
+     */
     private Collection<ProductPortfolio> distinctProducts(List<ProductPortfolio> products) {
         return products.stream()
             .collect(Collectors.toMap(
-                ProductPortfolio::getName,
+                this::distinctProductKey,
                 pp -> pp,
                 (existing, replacement) -> replacement
             ))
             .values();
     }
 
+    private String distinctProductKey(ProductPortfolio portfolioProduct) {
+        if (StringUtils.hasText(portfolioProduct.getExternalId())) {
+            return portfolioProduct.getExternalId();
+        }
+        return portfolioProduct.getName();
+    }
+
     private Mono<PortfolioProduct> listExistingPortfolioProducts(ProductPortfolio portfolioProduct) {
+        ProductTypeEnum productType = portfolioProduct.getProductType();
+
+        Mono<PortfolioProduct> byExternalId = Mono.empty();
+        if (StringUtils.hasText(portfolioProduct.getExternalId())) {
+            byExternalId = productsApi.listPortfolioProducts(
+                    List.of(config.getAllocation().getModelPortfolioAllocationAsset()),
+                    null, portfolioProduct.getExternalId(), null, 1, null, null, null, null, null, null,
+                    List.of(productType.getValue()), null, null)
+                .flatMap(response -> {
+                    List<PortfolioProduct> results = Objects.requireNonNullElse(response.getResults(), List.of());
+                    if (results.isEmpty()) {
+                        return Mono.empty();
+                    }
+                    PortfolioProduct existingProduct = results.getFirst();
+                    log.info("Found existing portfolio product: uuid={}, externalId={}, name={}, productType={}",
+                        existingProduct.getUuid(), portfolioProduct.getExternalId(), existingProduct.getName(),
+                        productType);
+                    return Mono.just(existingProduct);
+                });
+        }
+
+        return byExternalId.switchIfEmpty(Mono.defer(() -> listExistingPortfolioProductsByName(portfolioProduct)));
+    }
+
+    private Mono<PortfolioProduct> listExistingPortfolioProductsByName(ProductPortfolio portfolioProduct) {
         Integer riskLevel = Optional.ofNullable(portfolioProduct.getModelPortfolio())
-            .map(InvestorModelPortfolio::getRiskLevel).orElse(null);
+            .map(ModelPortfolio::getRiskLevel).orElse(null);
 
         ProductTypeEnum productType = portfolioProduct.getProductType();
         String productCategory = portfolioProduct.getProductCategory();
@@ -264,8 +310,7 @@ public class InvestmentPortfolioProductService {
             productUuid, portfolioProduct.getName(), portfolioProduct.getProductType());
 
         return investmentRestProductPortfolioService.updatePortfolioProduct(productUuid.toString(),
-                List.of(config.getAllocation().getModelPortfolioAllocationAsset()),
-                portfolioProduct)
+                List.of(config.getAllocation().getModelPortfolioAllocationAsset()), portfolioProduct)
             .doOnSuccess(updated -> {
                 log.debug("Successfully patched portfolio product: uuid={}, name={}, productType={}",
                     updated.getUuid(), updated.getName(), updated.getProductType());
@@ -273,6 +318,7 @@ public class InvestmentPortfolioProductService {
             })
             .doOnError(throwable -> logPortfolioProductPatchError(
                 productUuid, portfolioProduct.getName(), portfolioProduct.getProductType(), throwable))
+            .onErrorResume(WebClientResponseException.class, ex -> Mono.just(existingProduct))
             .onErrorResume(HttpClientErrorException.class, ex -> Mono.just(existingProduct));
     }
 
@@ -288,21 +334,48 @@ public class InvestmentPortfolioProductService {
 
         String productType = portfolioProduct.getProductType().getValue();
         UUID modelPortfolioUuid = Optional.ofNullable(portfolioProduct.getModelPortfolio())
-            .map(InvestorModelPortfolio::getUuid).orElse(null);
+            .map(ModelPortfolio::getUuid).orElse(null);
         log.info("Creating portfolio product: name={}, productType={}, modelPortfolioUuid={}",
             portfolioProduct.getName(), productType, modelPortfolioUuid);
 
         return investmentRestProductPortfolioService.createPortfolioProduct(portfolioProduct,
                 List.of(config.getAllocation().getModelPortfolioAllocationAsset()))
-            .retryWhen(Retry.fixedDelay(2, Duration.ofSeconds(1)))
             .doOnSuccess(created -> {
                 log.debug(
                     "Successfully created portfolio product: uuid={}, name={}, productType={}, modelPortfolioUuid={}",
                     created.getUuid(), created.getName(), created.getProductType(), modelPortfolioUuid);
                 investmentData.addPortfolioProducts(created);
             })
+            .onErrorResume(throwable -> {
+                if (!StringUtils.hasText(portfolioProduct.getExternalId()) || !isDuplicateExternalIdError(throwable)) {
+                    return Mono.error(throwable);
+                }
+                log.warn("Portfolio product already exists for externalId={}, falling back to patch: name={}",
+                    portfolioProduct.getExternalId(), portfolioProduct.getName());
+                return listExistingPortfolioProducts(portfolioProduct)
+                    .flatMap(existing -> updateExistingPortfolioProduct(existing, portfolioProduct, investmentData))
+                    .switchIfEmpty(Mono.error(throwable));
+            })
             .doOnError(throwable -> logPortfolioProductCreationError(
                 portfolioProduct.getName(), productType, throwable));
+    }
+
+    private boolean isDuplicateExternalIdError(Throwable throwable) {
+        if (throwable instanceof WebClientResponseException ex
+            && HttpStatus.BAD_REQUEST.equals(ex.getStatusCode())) {
+            return containsDuplicateExternalIdMessage(ex.getResponseBodyAsString());
+        }
+        if (throwable instanceof HttpClientErrorException ex
+            && HttpStatus.BAD_REQUEST.equals(ex.getStatusCode())) {
+            return containsDuplicateExternalIdMessage(ex.getResponseBodyAsString());
+        }
+        return false;
+    }
+
+    private static boolean containsDuplicateExternalIdMessage(String body) {
+        return body != null
+            && body.contains("external_id")
+            && body.contains("already exists");
     }
 
     /**

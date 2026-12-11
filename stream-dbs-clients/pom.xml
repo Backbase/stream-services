@@ -5,7 +5,7 @@
     <parent>
         <groupId>com.backbase.stream</groupId>
         <artifactId>stream-services</artifactId>
-        <version>10.7.0</version>
+        <version>11.9.0</version>
     </parent>
 
     <artifactId>stream-dbs-clients</artifactId>
@@ -148,6 +148,7 @@
                                 <artifactItem>
                                     <groupId>com.backbase.dbs.user</groupId>
                                     <artifactId>user-manager</artifactId>
+                                    <version>6.11.7</version>
                                     <classifier>api</classifier>
                                     <type>zip</type>
                                     <outputDirectory>${project.build.directory}/yaml</outputDirectory>
@@ -220,7 +221,7 @@
                                 <artifactItem>
                                     <groupId>com.backbase.flow.customer-profile.api</groupId>
                                     <artifactId>customer-profile</artifactId>
-                                    <version>2.6.0</version>
+                                    <version>2.19.0</version>
                                     <classifier>api</classifier>
                                     <type>zip</type>
                                     <outputDirectory>${project.build.directory}/yaml</outputDirectory>
@@ -557,9 +558,9 @@
                         <phase>generate-sources</phase>
                         <configuration>
                             <openapiNormalizer>REFACTOR_ALLOF_WITH_PROPERTIES_ONLY=true</openapiNormalizer>
-                            <inputSpec>${project.build.directory}/yaml/transaction-manager/transaction-manager-service-api-v3*.yaml</inputSpec>
-                            <apiPackage>com.backbase.dbs.transaction.api.service.v3</apiPackage>
-                            <modelPackage>com.backbase.dbs.transaction.api.service.v3.model</modelPackage>
+                            <inputSpec>${project.build.directory}/yaml/transaction-manager/transaction-manager-service-api-v4*.yaml</inputSpec>
+                            <apiPackage>com.backbase.dbs.transaction.api.service.v4</apiPackage>
+                            <modelPackage>com.backbase.dbs.transaction.api.service.v4.model</modelPackage>
                             <configOptions>
                                 <useBeanValidation>false</useBeanValidation>
                             </configOptions>
@@ -632,6 +633,23 @@
                             <modelPackage>com.backbase.dbs.approval.api.service.v2.model</modelPackage>
                             <configOptions>
                                 <useBeanValidation>false</useBeanValidation>
+                            </configOptions>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>generate-approval-management-service-api-code</id>
+                        <goals>
+                            <goal>generate-webclient-embedded</goal>
+                        </goals>
+                        <phase>generate-sources</phase>
+                        <configuration>
+                            <openapiNormalizer>REFACTOR_ALLOF_WITH_PROPERTIES_ONLY=true</openapiNormalizer>
+                            <inputSpec>${project.build.directory}/yaml/approval/approval-management-service-api-v1.*.yaml</inputSpec>
+                            <apiPackage>com.backbase.dbs.approval.api.management.service.v1</apiPackage>
+                            <modelPackage>com.backbase.dbs.approval.api.management.service.v1.model</modelPackage>
+                            <configOptions>
+                                <useBeanValidation>false</useBeanValidation>
+                                <useOneOfInterfaces>true</useOneOfInterfaces>
                             </configOptions>
                         </configuration>
                     </execution>

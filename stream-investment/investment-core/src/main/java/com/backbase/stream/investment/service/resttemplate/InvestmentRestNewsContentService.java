@@ -1,5 +1,8 @@
 package com.backbase.stream.investment.service.resttemplate;
 
+import static com.backbase.investment.api.service.sync.v1.model.EntryCreateUpdateRequest.JSON_PROPERTY_ASSETS;
+import static com.backbase.investment.api.service.sync.v1.model.EntryCreateUpdateRequest.JSON_PROPERTY_THUMBNAIL;
+import static com.backbase.investment.api.service.sync.v1.model.EntryCreateUpdateRequest.JSON_PROPERTY_TRANSLATIONS;
 import static com.backbase.stream.investment.service.resttemplate.InvestmentRestAssetUniverseService.getFileNameForLog;
 
 import com.backbase.investment.api.service.sync.ApiClient;
@@ -8,16 +11,21 @@ import com.backbase.investment.api.service.sync.v1.model.Entry;
 import com.backbase.investment.api.service.sync.v1.model.EntryCreateUpdate;
 import com.backbase.investment.api.service.sync.v1.model.EntryCreateUpdateRequest;
 import com.backbase.investment.api.service.sync.v1.model.EntryTagRequest;
+import com.backbase.investment.api.service.sync.v1.model.PatchedEntryCreateUpdateRequest;
 import com.backbase.investment.api.service.sync.v1.model.PatchedEntryTagRequest;
+import com.backbase.stream.investment.TranslationsSupport;
 import com.backbase.stream.investment.model.MarketNewsEntry;
 import com.backbase.stream.investment.model.ContentTag;
+import com.backbase.stream.investment.model.UpsertPartition;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +37,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
+import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
@@ -38,9 +47,15 @@ import reactor.core.publisher.Mono;
  * <p>This service manages:
  * <ul>
  *   <li>Market news tag creation and updates</li>
- *   <li>Market news content entry creation (skips duplicates by title)</li>
+ *   <li>Market news content entry create and update (matched by {@code external_id}, then title)</li>
  *   <li>Thumbnail attachment for newly created content entries</li>
  * </ul>
+ *
+ * <p>Content entry create uses JSON {@code POST /service-api/v2/content/entries/} via
+ * {@link ApiClient#invokeAPI} instead of the generated {@code ContentApi#createContentEntry},
+ * because investment-service-api 1.6.x rejects explicit {@code thumbnail: null}, requires an
+ * {@code assets} array (including empty), and multipart create does not reliably transmit JSON
+ * array fields. Thumbnail upload remains a multipart PATCH.
  *
  * <p>Design notes (see CODING_RULES_COPILOT.md):
  * <ul>
@@ -56,8 +71,14 @@ public class InvestmentRestNewsContentService {
 
     /** Maximum number of content or tag entries retrieved in a single list call. */
     public static final int CONTENT_RETRIEVE_LIMIT = 100;
+
+    private static final String CREATE_CONTENT_ENTRY_PATH = "/service-api/v2/content/entries/";
+    private static final String PATCH_CONTENT_ENTRY_PATH = "/service-api/v2/content/entries/{uuid}/";
+    private static final String[] JSON_CONTENT_TYPES = {"application/json"};
+
     private final ContentApi contentApi;
     private final ApiClient apiClient;
+    private final ObjectMapper objectMapper;
     private final ContentMapper contentMapper = Mappers.getMapper(ContentMapper.class);
 
     /**
@@ -183,22 +204,18 @@ public class InvestmentRestNewsContentService {
     }
 
     /**
-     * Creates new market news content entries. Entries whose title matches an existing entry are skipped.
-     * Individual failures are logged and swallowed so remaining entries continue processing.
-     *
-     * @param contentEntries list of content entries to create
-     * @return Mono that completes when all eligible entries have been processed
+     * Creates or updates market news content entries matched by {@code external_id}, then by title.
      */
     public Mono<Void> upsertContent(List<MarketNewsEntry> contentEntries) {
-        log.info("Starting content upsert batch operation: totalEntriesSubmitted={}", contentEntries.size());
+        log.info("Starting content entries upsert batch operation: totalEntriesSubmitted={}", contentEntries.size());
         log.debug("Content upsert batch details: entries={}", contentEntries);
 
-        return findEntriesNewContent(contentEntries)
+        return findUpsertEntries(contentEntries)
             .flatMap(this::upsertSingleEntry)
             .count()
-            .doOnNext(entriesCreated -> log.info(
-                "Content upsert batch completed successfully: totalEntriesSubmitted={}, entriesCreated={}",
-                contentEntries.size(), entriesCreated))
+            .doOnNext(entriesProcessed -> log.info(
+                "Content upsert batch completed successfully: totalEntriesSubmitted={}, entriesProcessed={}",
+                contentEntries.size(), entriesProcessed))
             .doOnError(error -> log.error(
                 "Content upsert batch failed: totalEntriesSubmitted={}, errorType={}, errorMessage={}",
                 contentEntries.size(), error.getClass().getSimpleName(), error.getMessage(), error))
@@ -206,66 +223,198 @@ public class InvestmentRestNewsContentService {
     }
 
     /**
-     * Creates a single market news content entry and optionally attaches a thumbnail.
-     * Callers must supply entries that have already been filtered as non-duplicates.
-     * Errors are logged and swallowed to allow processing of remaining entries.
+     * Creates or patches a single market news content entry from an upsert partition produced by
+     * {@link #findUpsertEntries(List)}.
      *
-     * @param request the content entry to create
-     * @return Mono that completes with the created entry, or empty if creation fails
+     * <p>When {@link UpsertPartition#id()} is {@code null}, delegates to {@link #createSingleEntry(MarketNewsEntry)};
+     * otherwise patches the entry at that UUID via {@link #patchSingleEntry(UUID, MarketNewsEntry)}. Both paths
+     * optionally attach a thumbnail. Failures are logged and swallowed in those delegates so batch processing
+     * continues.
+     *
+     * @param partition existing entry UUID (when matched by {@code external_id} or title) and payload to upsert
+     * @return Mono that completes with the created or patched entry, or empty if the operation fails
      */
-    private Mono<EntryCreateUpdate> upsertSingleEntry(MarketNewsEntry request) {
-        log.debug("Creating content entry: title='{}', hasThumbnail={}", request.getTitle(),
-            request.getThumbnailResource() != null);
+    private Mono<EntryCreateUpdate> upsertSingleEntry(UpsertPartition<UUID, MarketNewsEntry> partition) {
+        MarketNewsEntry request = partition.entity();
+        if (partition.id() == null) {
+            return createSingleEntry(request);
+        }
+        return patchSingleEntry(partition.id(), request);
+    }
+
+    private Mono<EntryCreateUpdate> createSingleEntry(MarketNewsEntry request) {
+        log.debug("Creating content entry: externalId={}, title='{}', hasThumbnail={}",
+            request.getExternalId(), request.getTitle(), request.getThumbnailResource() != null);
 
         EntryCreateUpdateRequest createUpdateRequest = contentMapper.map(request);
-        log.debug("Content entry request mapped: title='{}', request={}", request.getTitle(), createUpdateRequest);
+        applyEntryTranslations(createUpdateRequest, request);
 
-        return Mono.defer(() -> Mono.just(contentApi.createContentEntry(createUpdateRequest)))
+        return Mono.defer(() -> Mono.fromCallable(() -> createContentEntry(createUpdateRequest)))
             .flatMap(entry -> addThumbnail(entry, request.getThumbnailResource()))
             .doOnSuccess(created -> log.info(
-                "Content entry created successfully: title='{}', uuid={}, thumbnailAttached={}",
-                request.getTitle(), created.getUuid(), request.getThumbnailResource() != null))
+                "Content entry created successfully: externalId={}, title='{}', uuid={}",
+                request.getExternalId(), request.getTitle(), created.getUuid()))
             .doOnError(error -> log.error(
-                "Content entry creation failed: title='{}', errorType={}, errorMessage={}",
-                request.getTitle(), error.getClass().getSimpleName(), error.getMessage(), error))
+                "Content entry creation failed: externalId={}, title='{}', errorType={}, errorMessage={}",
+                request.getExternalId(), request.getTitle(), error.getClass().getSimpleName(), error.getMessage(),
+                error))
+            .onErrorResume(error -> Mono.empty());
+    }
+
+    private Mono<EntryCreateUpdate> patchSingleEntry(UUID uuid, MarketNewsEntry request) {
+        log.debug("Patching content entry: uuid={}, externalId={}, title='{}'",
+            uuid, request.getExternalId(), request.getTitle());
+
+        PatchedEntryCreateUpdateRequest patchRequest = contentMapper.mapPatch(request);
+        applyEntryTranslations(patchRequest, request);
+
+        return Mono.defer(() -> Mono.fromCallable(() -> patchContentEntry(uuid, patchRequest)))
+            .flatMap(entry -> addThumbnail(entry, request.getThumbnailResource()))
+            .doOnSuccess(patched -> log.info(
+                "Content entry patched successfully: externalId={}, title='{}', uuid={}",
+                request.getExternalId(), request.getTitle(), patched.getUuid()))
+            .doOnError(error -> log.error(
+                "Content entry patch failed: uuid={}, externalId={}, title='{}', errorType={}, errorMessage={}",
+                uuid, request.getExternalId(), request.getTitle(), error.getClass().getSimpleName(),
+                error.getMessage(), error))
             .onErrorResume(error -> Mono.empty());
     }
 
     /**
-     * Filters the supplied content entries to those not already present in the system.
-     * An entry is considered a duplicate when its title contains an existing entry title.
+     * Creates a content entry via JSON POST.
      *
-     * @param contentEntries entries to filter
-     * @return Flux of entries that should be created
+     * <p>{@code thumbnail} is omitted (investment rejects explicit null) and {@code assets} is always
+     * included, even when empty. The payload is serialised to {@code byte[]} because
+     * {@code RestTemplate} does not reliably serialise {@link ObjectNode} bodies.
      */
-    private Flux<MarketNewsEntry> findEntriesNewContent(List<MarketNewsEntry> contentEntries) {
-        Map<String, MarketNewsEntry> entryByTitle = contentEntries.stream()
-            .collect(Collectors.toMap(MarketNewsEntry::getTitle, Function.identity()));
-        log.debug("Filtering content entries: requestedTitles={}", entryByTitle.keySet());
+    private void applyEntryTranslations(EntryCreateUpdateRequest request, MarketNewsEntry entry) {
+        request.setTranslations(TranslationsSupport.filterTranslations(entry.getTranslations()));
+    }
 
-        List<Entry> existingNews = contentApi.listContentEntries(null, CONTENT_RETRIEVE_LIMIT, 0, null, null, null, null)
-            .getResults().stream().filter(Objects::nonNull).toList();
+    private void applyEntryTranslations(PatchedEntryCreateUpdateRequest request, MarketNewsEntry entry) {
+        request.setTranslations(TranslationsSupport.filterTranslations(entry.getTranslations()));
+    }
 
-        if (existingNews.isEmpty()) {
-            log.info(
-                "No existing content found in system: totalEntriesSubmitted={}, existingEntries=0, entriesToCreate={}",
-                entryByTitle.size(), entryByTitle.size());
-            return Flux.fromIterable(entryByTitle.values());
+    private EntryCreateUpdate createContentEntry(EntryCreateUpdateRequest request) {
+        ObjectNode requestBody = objectMapper.valueToTree(request);
+        requestBody.remove(JSON_PROPERTY_THUMBNAIL);
+        requestBody.set(JSON_PROPERTY_ASSETS, objectMapper.valueToTree(
+            Objects.requireNonNullElse(request.getAssets(), List.of())));
+        if (request.getTranslations() == null) {
+            requestBody.remove(JSON_PROPERTY_TRANSLATIONS);
         }
 
-        Set<String> existingTitles = existingNews.stream().map(Entry::getTitle).collect(Collectors.toSet());
-        List<MarketNewsEntry> newEntries = contentEntries.stream()
-            .filter(entry -> existingTitles.stream().noneMatch(existingTitle -> entry.getTitle().contains(existingTitle)))
+        final byte[] bodyBytes;
+        try {
+            bodyBytes = objectMapper.writeValueAsBytes(requestBody);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Failed to serialize content entry create request", exception);
+        }
+
+        final List<MediaType> accept = apiClient.selectHeaderAccept(JSON_CONTENT_TYPES);
+        final MediaType contentType = apiClient.selectHeaderContentType(JSON_CONTENT_TYPES);
+        ParameterizedTypeReference<EntryCreateUpdate> returnType = new ParameterizedTypeReference<>() {
+        };
+
+        return apiClient.invokeAPI(
+                CREATE_CONTENT_ENTRY_PATH,
+                HttpMethod.POST,
+                Collections.emptyMap(),
+                new LinkedMultiValueMap<>(),
+                bodyBytes,
+                new HttpHeaders(),
+                new LinkedMultiValueMap<>(),
+                new LinkedMultiValueMap<>(),
+                accept,
+                contentType,
+                new String[]{},
+                returnType)
+            .getBody();
+    }
+
+    /**
+     * Patches a content entry via JSON PATCH.
+     *
+     * <p>Uses the same payload rules as {@link #createContentEntry}: omit {@code thumbnail} (investment rejects
+     * explicit null) and always send an {@code assets} array.
+     */
+    private EntryCreateUpdate patchContentEntry(UUID uuid, PatchedEntryCreateUpdateRequest request) {
+        ObjectNode requestBody = objectMapper.valueToTree(request);
+        requestBody.remove(JSON_PROPERTY_THUMBNAIL);
+        requestBody.set(JSON_PROPERTY_ASSETS, objectMapper.valueToTree(
+            Objects.requireNonNullElse(request.getAssets(), List.of())));
+        if (request.getTranslations() == null) {
+            requestBody.remove(JSON_PROPERTY_TRANSLATIONS);
+        }
+
+        final byte[] bodyBytes;
+        try {
+            bodyBytes = objectMapper.writeValueAsBytes(requestBody);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("Failed to serialize content entry patch request", exception);
+        }
+
+        final Map<String, Object> uriVariables = new HashMap<>();
+        uriVariables.put("uuid", uuid.toString());
+
+        final List<MediaType> accept = apiClient.selectHeaderAccept(JSON_CONTENT_TYPES);
+        final MediaType contentType = apiClient.selectHeaderContentType(JSON_CONTENT_TYPES);
+        ParameterizedTypeReference<EntryCreateUpdate> returnType = new ParameterizedTypeReference<>() {
+        };
+
+        return apiClient.invokeAPI(
+                PATCH_CONTENT_ENTRY_PATH,
+                HttpMethod.PATCH,
+                uriVariables,
+                new LinkedMultiValueMap<>(),
+                bodyBytes,
+                new HttpHeaders(),
+                new LinkedMultiValueMap<>(),
+                new LinkedMultiValueMap<>(),
+                accept,
+                contentType,
+                new String[]{},
+                returnType)
+            .getBody();
+    }
+
+    private Flux<UpsertPartition<UUID, MarketNewsEntry>> findUpsertEntries(List<MarketNewsEntry> contentEntries) {
+        List<Entry> existingEntries = contentApi.listContentEntries(null, CONTENT_RETRIEVE_LIMIT, 0, null, null, null,
+                null)
+            .getResults().stream().filter(Objects::nonNull).toList();
+
+        if (existingEntries.isEmpty()) {
+            log.info("No existing content entries in system: entriesToCreate={}", contentEntries.size());
+            return Flux.fromIterable(contentEntries.stream()
+                .map(UpsertPartition::<UUID, MarketNewsEntry>createPartition)
+                .toList());
+        }
+
+        Map<String, UUID> byExternalId = existingEntries.stream()
+            .filter(entry -> StringUtils.hasText(entry.getExternalId()))
+            .collect(Collectors.toMap(Entry::getExternalId, Entry::getUuid, (existing, replacement) -> existing));
+        Map<String, UUID> byTitle = existingEntries.stream()
+            .collect(Collectors.toMap(Entry::getTitle, Entry::getUuid, (existing, replacement) -> existing));
+
+        List<UpsertPartition<UUID, MarketNewsEntry>> partitions = contentEntries.stream()
+            .map(entry -> {
+                UUID existingUuid = null;
+                if (StringUtils.hasText(entry.getExternalId())) {
+                    existingUuid = byExternalId.get(entry.getExternalId());
+                }
+                if (existingUuid == null) {
+                    existingUuid = byTitle.get(entry.getTitle());
+                }
+                return new UpsertPartition<>(existingUuid, entry);
+            })
             .toList();
 
-        log.info(
-            "Content filtering completed: totalEntriesSubmitted={}, existingEntriesFound={}, "
-                + "entriesToCreate={}, duplicatesSkipped={}",
-            entryByTitle.size(), existingNews.size(), newEntries.size(), entryByTitle.size() - newEntries.size());
-        log.debug("Filtered new content titles: titles={}",
-            newEntries.stream().map(MarketNewsEntry::getTitle).collect(Collectors.toList()));
+        log.info("Content entry upsert plan: submitted={}, existingInService={}, toCreate={}, toPatch={}",
+            contentEntries.size(), existingEntries.size(),
+            partitions.stream().filter(p -> p.id() == null).count(),
+            partitions.stream().filter(p -> p.id() != null).count());
 
-        return Flux.fromIterable(newEntries);
+        return Flux.fromIterable(partitions);
     }
 
     /**
@@ -296,10 +445,9 @@ public class InvestmentRestNewsContentService {
                 MultiValueMap<String, String> localVarCookieParams = new LinkedMultiValueMap<>();
                 MultiValueMap<String, Object> localVarFormParams = new LinkedMultiValueMap<>();
 
-                localVarFormParams.add("thumbnail", thumbnail);
+                localVarFormParams.add(JSON_PROPERTY_THUMBNAIL, thumbnail);
 
-                final String[] localVarAccepts = {"application/json"};
-                final List<MediaType> localVarAccept = apiClient.selectHeaderAccept(localVarAccepts);
+                final List<MediaType> localVarAccept = apiClient.selectHeaderAccept(JSON_CONTENT_TYPES);
                 final String[] localVarContentTypes = {"multipart/form-data"};
                 final MediaType localVarContentType = apiClient.selectHeaderContentType(localVarContentTypes);
 
@@ -307,7 +455,7 @@ public class InvestmentRestNewsContentService {
 
                 ParameterizedTypeReference<EntryCreateUpdate> localReturnType = new ParameterizedTypeReference<>() {
                 };
-                apiClient.invokeAPI("/service-api/v2/content/entries/{uuid}/", HttpMethod.PATCH, uriVariables,
+                apiClient.invokeAPI(PATCH_CONTENT_ENTRY_PATH, HttpMethod.PATCH, uriVariables,
                     localVarQueryParams, null, localVarHeaderParams, localVarCookieParams, localVarFormParams,
                     localVarAccept, localVarContentType, localVarAuthNames, localReturnType);
 

@@ -11,6 +11,7 @@ import static com.backbase.investment.api.service.sync.v1.model.PortfolioProduct
 import static com.backbase.investment.api.service.sync.v1.model.PortfolioProduct.JSON_PROPERTY_PRODUCT_CATEGORY;
 import static com.backbase.investment.api.service.sync.v1.model.PortfolioProduct.JSON_PROPERTY_PRODUCT_TYPE;
 import static com.backbase.investment.api.service.sync.v1.model.PortfolioProduct.JSON_PROPERTY_STATUS;
+import static com.backbase.investment.api.service.sync.v1.model.PortfolioProduct.JSON_PROPERTY_TRANSLATIONS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -18,11 +19,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.backbase.investment.api.service.sync.ApiClient;
-import com.backbase.investment.api.service.v1.model.InvestorModelPortfolio;
 import com.backbase.investment.api.service.v1.model.PortfolioProduct;
 import com.backbase.investment.api.service.v1.model.PortfolioProductStatusEnum;
 import com.backbase.investment.api.service.v1.model.ProductTypeEnum;
 import com.backbase.stream.configuration.IngestConfigProperties;
+import com.backbase.stream.investment.ModelPortfolio;
 import com.backbase.stream.investment.ProductPortfolio;
 import java.util.List;
 import java.util.Map;
@@ -105,6 +106,47 @@ class InvestmentRestProductPortfolioServiceTest {
 
             assertFormParamsMatchTemplate(formParamsCaptor.getValue(), createdUuid);
             assertThat(queryParamsCaptor.getValue()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("create includes translations form param excluding default locale")
+        void createIncludesFilteredTranslations() {
+            ProductPortfolio template = buildFullTemplate(UUID.randomUUID());
+            template.setTranslations(Map.of(
+                "en-gb", Map.of("name", "Aggressive"),
+                "fr-ch", Map.of("name", "Agressif", "description", "Description FR"),
+                "de-ch", Map.of("name", "Aggressiv"),
+                "es-es", Map.of("name", "Agresivo")));
+
+            when(apiClient.invokeAPI(eq(CREATE_PATH), eq(HttpMethod.POST), any(), any(), any(), any(), any(),
+                formParamsCaptor.capture(), any(), any(), any(), any()))
+                .thenReturn(new ResponseEntity<>(
+                    buildApiProduct(UUID.randomUUID(), "Robo Plan", ProductTypeEnum.ROBO_ADVISOR), HttpStatus.OK));
+
+            StepVerifier.create(service.createPortfolioProduct(template, EXPAND)).expectNextCount(1).verifyComplete();
+
+            @SuppressWarnings("unchecked")
+            Map<String, Map<String, String>> translations = (Map<String, Map<String, String>>) formParamsCaptor.getValue()
+                .getFirst(JSON_PROPERTY_TRANSLATIONS);
+            assertThat(translations).containsOnlyKeys("fr-ch", "de-ch", "es-es");
+            assertThat(translations.get("fr-ch")).containsEntry("name", "Agressif");
+            assertThat(translations.get("fr-ch")).containsEntry("description", "Description FR");
+        }
+
+        @Test
+        @DisplayName("create omits translations form param when none are provided")
+        void createOmitsTranslationsWhenAbsent() {
+            ProductPortfolio template = buildFullTemplate(UUID.randomUUID());
+
+            when(apiClient.invokeAPI(any(), eq(HttpMethod.POST), any(), any(), any(), any(), any(),
+                formParamsCaptor.capture(), any(), any(), any(), any()))
+                .thenReturn(new ResponseEntity<>(
+                    buildApiProduct(UUID.randomUUID(), "Robo Plan", ProductTypeEnum.ROBO_ADVISOR), HttpStatus.OK));
+
+            StepVerifier.create(service.createPortfolioProduct(template, EXPAND)).expectNextCount(1).verifyComplete();
+
+            assertThat(formParamsCaptor.getValue()
+                .containsKey(JSON_PROPERTY_TRANSLATIONS)).isFalse();
         }
 
         @Test
@@ -291,6 +333,7 @@ class InvestmentRestProductPortfolioServiceTest {
                 .expectError(NullPointerException.class)
                 .verify();
         }
+
     }
 
     private ProductPortfolio buildFullTemplate(UUID modelPortfolioUuid) {
@@ -304,8 +347,8 @@ class InvestmentRestProductPortfolioServiceTest {
         template.setStatus(PortfolioProductStatusEnum.ACTIVE);
         template.setAdviceEngine("default-engine");
         template.setExtraData(Map.of("key", "value"));
-        template.setModelPortfolio(new InvestorModelPortfolio(
-            modelPortfolioUuid, "Growth Model", 0.25, 7, null, null, null));
+        template.setModelPortfolio(ModelPortfolio.builder()
+            .uuid(modelPortfolioUuid).name("Growth Model").cashWeight(0.25).riskLevel(7).build());
         return template;
     }
 

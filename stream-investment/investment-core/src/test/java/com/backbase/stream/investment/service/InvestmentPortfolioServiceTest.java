@@ -1,10 +1,13 @@
 package com.backbase.stream.investment.service;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -15,12 +18,14 @@ import com.backbase.investment.api.service.v1.PortfolioApi;
 import com.backbase.investment.api.service.v1.PortfolioTradingAccountsApi;
 import com.backbase.investment.api.service.v1.model.Deposit;
 import com.backbase.investment.api.service.v1.model.DepositRequest;
+import com.backbase.investment.api.service.v1.model.IntegrationPortfolioCreateRequest;
 import com.backbase.investment.api.service.v1.model.IntegrationWithdrawalCreate;
 import com.backbase.investment.api.service.v1.model.IntegrationWithdrawalList;
 import com.backbase.investment.api.service.v1.model.PaginatedDepositList;
 import com.backbase.investment.api.service.v1.model.PaginatedIntegrationWithdrawalListList;
 import com.backbase.investment.api.service.v1.model.PaginatedPortfolioListList;
 import com.backbase.investment.api.service.v1.model.PaginatedPortfolioTradingAccountList;
+import com.backbase.investment.api.service.v1.model.PatchedPortfolioUpdateRequest;
 import com.backbase.investment.api.service.v1.model.PortfolioList;
 import com.backbase.investment.api.service.v1.model.PortfolioProduct;
 import com.backbase.investment.api.service.v1.model.PortfolioTradingAccount;
@@ -42,7 +47,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -76,10 +81,10 @@ class InvestmentPortfolioServiceTest {
 
     @BeforeEach
     void setUp() {
-        productsApi = Mockito.mock(InvestmentProductsApi.class);
-        portfolioApi = Mockito.mock(PortfolioApi.class);
-        paymentsApi = Mockito.mock(PaymentsApi.class);
-        portfolioTradingAccountsApi = Mockito.mock(PortfolioTradingAccountsApi.class);
+        productsApi = mock(InvestmentProductsApi.class);
+        portfolioApi = mock(PortfolioApi.class);
+        paymentsApi = mock(PaymentsApi.class);
+        portfolioTradingAccountsApi = mock(PortfolioTradingAccountsApi.class);
         config = new IngestConfigProperties();
         service = new InvestmentPortfolioService(
             portfolioApi, paymentsApi, portfolioTradingAccountsApi, config);
@@ -96,7 +101,9 @@ class InvestmentPortfolioServiceTest {
      * <ul>
      *   <li>Existing account found → patch succeeds</li>
      *   <li>No existing account → create new</li>
-     *   <li>Patch fails with {@link WebClientResponseException} → falls back to existing</li>
+     *   <li>Portfolio or account ID changed → delete and recreate</li>
+     *   <li>Patch fails with unique/default conflict → delete and recreate</li>
+     *   <li>Patch fails with non-conflict {@link WebClientResponseException} → falls back to existing</li>
      *   <li>Patch fails with non-WebClient exception → error propagated</li>
      *   <li>Multiple existing accounts → {@link IllegalStateException}</li>
      * </ul>
@@ -112,11 +119,13 @@ class InvestmentPortfolioServiceTest {
             UUID existingUuid = UUID.randomUUID();
             UUID portfolioUuid = UUID.randomUUID();
 
-            PortfolioTradingAccount existing = Mockito.mock(PortfolioTradingAccount.class);
+            PortfolioTradingAccount existing = mock(PortfolioTradingAccount.class);
             when(existing.getUuid()).thenReturn(existingUuid);
+            when(existing.getPortfolio()).thenReturn(portfolioUuid);
+            when(existing.getAccountId()).thenReturn("ACC-001");
             when(existing.getExternalAccountId()).thenReturn("EXT-001");
 
-            PortfolioTradingAccount patched = Mockito.mock(PortfolioTradingAccount.class);
+            PortfolioTradingAccount patched = mock(PortfolioTradingAccount.class);
             when(patched.getUuid()).thenReturn(existingUuid);
             when(patched.getExternalAccountId()).thenReturn("EXT-001");
 
@@ -131,8 +140,11 @@ class InvestmentPortfolioServiceTest {
                 .results(List.of(existing));
 
             when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
-                eq(1), isNull(), isNull(), eq("EXT-001"), isNull(), isNull(), isNull()))
+                eq(1), isNull(), isNull(), eq("EXT-001"), isNull(), isNull(), eq(portfolioUuid.toString())))
                 .thenReturn(Mono.just(accountList));
+            when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+                isNull(), isNull(), isNull(), isNull(), eq(true), isNull(), eq(portfolioUuid.toString())))
+                .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of())));
 
             when(portfolioTradingAccountsApi.patchPortfolioTradingAccount(
                 existingUuid.toString(), request))
@@ -155,7 +167,7 @@ class InvestmentPortfolioServiceTest {
             UUID newUuid = UUID.randomUUID();
             UUID portfolioUuid = UUID.randomUUID();
 
-            PortfolioTradingAccount created = Mockito.mock(PortfolioTradingAccount.class);
+            PortfolioTradingAccount created = mock(PortfolioTradingAccount.class);
             when(created.getUuid()).thenReturn(newUuid);
             when(created.getExternalAccountId()).thenReturn("EXT-002");
 
@@ -167,7 +179,7 @@ class InvestmentPortfolioServiceTest {
                 .isInternal(false);
 
             when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
-                eq(1), isNull(), isNull(), eq("EXT-002"), isNull(), isNull(), isNull()))
+                eq(1), isNull(), isNull(), eq("EXT-002"), isNull(), isNull(), eq(portfolioUuid.toString())))
                 .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of())));
 
             when(portfolioTradingAccountsApi.createPortfolioTradingAccount(request))
@@ -183,14 +195,249 @@ class InvestmentPortfolioServiceTest {
         }
 
         @Test
-        @DisplayName("patch fails with WebClientResponseException — falls back to existing account")
+        @DisplayName("account identity changed — deletes stale row and recreates")
+        void upsertPortfolioTradingAccount_identityChanged_deletesAndRecreates() {
+            // Arrange
+            UUID existingUuid = UUID.randomUUID();
+            UUID portfolioUuid = UUID.randomUUID();
+
+            PortfolioTradingAccount existing = mock(PortfolioTradingAccount.class);
+            when(existing.getUuid()).thenReturn(existingUuid);
+            when(existing.getPortfolio()).thenReturn(portfolioUuid);
+            when(existing.getAccountId()).thenReturn("ACC-OLD");
+            when(existing.getExternalAccountId()).thenReturn("EXT-IDENTITY");
+
+            PortfolioTradingAccount recreated = mock(PortfolioTradingAccount.class);
+            UUID recreatedUuid = UUID.randomUUID();
+            when(recreated.getUuid()).thenReturn(recreatedUuid);
+
+            PortfolioTradingAccountRequest request = new PortfolioTradingAccountRequest()
+                .portfolio(portfolioUuid)
+                .accountId("ACC-NEW")
+                .externalAccountId("EXT-IDENTITY")
+                .isDefault(false)
+                .isInternal(false);
+
+            when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+                eq(1), isNull(), isNull(), eq("EXT-IDENTITY"), isNull(), isNull(), eq(portfolioUuid.toString())))
+                .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of(existing))));
+            when(portfolioTradingAccountsApi.deletePortfolioTradingAccount(existingUuid.toString()))
+                .thenReturn(Mono.empty());
+            mockNoTradingAccountConflicts(portfolioUuid, "ACC-NEW", "EXT-IDENTITY", false);
+            when(portfolioTradingAccountsApi.createPortfolioTradingAccount(request))
+                .thenReturn(Mono.just(recreated));
+
+            // Act & Assert
+            StepVerifier.create(service.upsertPortfolioTradingAccount(request))
+                .expectNextMatches(acc -> recreatedUuid.equals(acc.getUuid()))
+                .verifyComplete();
+
+            verify(portfolioTradingAccountsApi).deletePortfolioTradingAccount(existingUuid.toString());
+            verify(portfolioTradingAccountsApi).createPortfolioTradingAccount(request);
+            verify(portfolioTradingAccountsApi, never()).patchPortfolioTradingAccount(any(), any());
+        }
+
+        @Test
+        @DisplayName("patch fails with unique constraint conflict — deletes stale rows and recreates")
+        void upsertPortfolioTradingAccount_patchFails_withUniqueConflict_deletesAndRecreates() {
+            // Arrange
+            UUID existingUuid = UUID.randomUUID();
+            UUID portfolioUuid = UUID.randomUUID();
+            UUID conflictingUuid = UUID.randomUUID();
+
+            PortfolioTradingAccount existing = mock(PortfolioTradingAccount.class);
+            when(existing.getUuid()).thenReturn(existingUuid);
+            when(existing.getPortfolio()).thenReturn(portfolioUuid);
+            when(existing.getAccountId()).thenReturn("ACC-STALE");
+            when(existing.getExternalAccountId()).thenReturn("EXT-CONFLICT");
+
+            PortfolioTradingAccount conflicting = mock(PortfolioTradingAccount.class);
+            when(conflicting.getUuid()).thenReturn(conflictingUuid);
+            when(conflicting.getExternalAccountId()).thenReturn("EXT-OTHER");
+
+            PortfolioTradingAccount recreated = mock(PortfolioTradingAccount.class);
+            UUID recreatedUuid = UUID.randomUUID();
+            when(recreated.getUuid()).thenReturn(recreatedUuid);
+
+            PortfolioTradingAccountRequest request = new PortfolioTradingAccountRequest()
+                .portfolio(portfolioUuid)
+                .accountId("ACC-TARGET")
+                .externalAccountId("EXT-CONFLICT")
+                .isDefault(false)
+                .isInternal(false);
+
+            when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+                eq(1), isNull(), isNull(), eq("EXT-CONFLICT"), isNull(), isNull(), eq(portfolioUuid.toString())))
+                .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of(existing))));
+
+            String conflictBody = "{\"errors\":{\"non_field_errors\":"
+                + "[\"The fields portfolio, account_id must make a unique set.\"]}}";
+            when(portfolioTradingAccountsApi.patchPortfolioTradingAccount(existingUuid.toString(), request))
+                .thenReturn(Mono.error(WebClientResponseException.create(
+                    HttpStatus.BAD_REQUEST.value(), "Bad Request",
+                    HttpHeaders.EMPTY, conflictBody.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8)));
+
+            when(portfolioTradingAccountsApi.deletePortfolioTradingAccount(existingUuid.toString()))
+                .thenReturn(Mono.empty());
+            when(portfolioTradingAccountsApi.deletePortfolioTradingAccount(conflictingUuid.toString()))
+                .thenReturn(Mono.empty());
+            when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+                isNull(), isNull(), eq("ACC-TARGET"), isNull(), isNull(), isNull(), eq(portfolioUuid.toString())))
+                .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of(conflicting))));
+            when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+                isNull(), isNull(), isNull(), eq("EXT-CONFLICT"), isNull(), isNull(), eq(portfolioUuid.toString())))
+                .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of())));
+            when(portfolioTradingAccountsApi.createPortfolioTradingAccount(request))
+                .thenReturn(Mono.just(recreated));
+
+            // Act & Assert
+            StepVerifier.create(service.upsertPortfolioTradingAccount(request))
+                .expectNextMatches(acc -> recreatedUuid.equals(acc.getUuid()))
+                .verifyComplete();
+
+            verify(portfolioTradingAccountsApi).deletePortfolioTradingAccount(existingUuid.toString());
+            verify(portfolioTradingAccountsApi).deletePortfolioTradingAccount(conflictingUuid.toString());
+            verify(portfolioTradingAccountsApi).createPortfolioTradingAccount(request);
+        }
+
+        @Test
+        @DisplayName("patch with isDefault=true — clears other defaults before patching")
+        void upsertPortfolioTradingAccount_defaultAccount_clearsOtherDefaultsBeforePatch() {
+            // Arrange
+            UUID existingUuid = UUID.randomUUID();
+            UUID otherDefaultUuid = UUID.randomUUID();
+            UUID portfolioUuid = UUID.randomUUID();
+
+            PortfolioTradingAccount existing = mock(PortfolioTradingAccount.class);
+            when(existing.getUuid()).thenReturn(existingUuid);
+            when(existing.getPortfolio()).thenReturn(portfolioUuid);
+            when(existing.getAccountId()).thenReturn("ACC-DEF");
+            when(existing.getExternalAccountId()).thenReturn("EXT-DEF");
+
+            PortfolioTradingAccount otherDefault = mock(PortfolioTradingAccount.class);
+            when(otherDefault.getUuid()).thenReturn(otherDefaultUuid);
+            when(otherDefault.getPortfolio()).thenReturn(portfolioUuid);
+            when(otherDefault.getAccountId()).thenReturn("ACC-OTHER-DEF");
+            when(otherDefault.getExternalAccountId()).thenReturn("EXT-OTHER-DEF");
+            when(otherDefault.getIsInternal()).thenReturn(true);
+
+            PortfolioTradingAccountRequest clearDefaultRequest = new PortfolioTradingAccountRequest()
+                .portfolio(portfolioUuid)
+                .accountId("ACC-OTHER-DEF")
+                .externalAccountId("EXT-OTHER-DEF")
+                .isDefault(false)
+                .isInternal(true);
+
+            PortfolioTradingAccount patched = mock(PortfolioTradingAccount.class);
+            when(patched.getUuid()).thenReturn(existingUuid);
+
+            PortfolioTradingAccountRequest request = new PortfolioTradingAccountRequest()
+                .portfolio(portfolioUuid)
+                .accountId("ACC-DEF")
+                .externalAccountId("EXT-DEF")
+                .isDefault(true)
+                .isInternal(false);
+
+            when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+                eq(1), isNull(), isNull(), eq("EXT-DEF"), isNull(), isNull(), eq(portfolioUuid.toString())))
+                .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of(existing))));
+
+            when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+                isNull(), isNull(), isNull(), isNull(), eq(true), isNull(), eq(portfolioUuid.toString())))
+                .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of(otherDefault))));
+            when(portfolioTradingAccountsApi.patchPortfolioTradingAccount(
+                otherDefaultUuid.toString(), clearDefaultRequest))
+                .thenReturn(Mono.just(otherDefault));
+            when(portfolioTradingAccountsApi.patchPortfolioTradingAccount(existingUuid.toString(), request))
+                .thenReturn(Mono.just(patched));
+
+            // Act & Assert
+            StepVerifier.create(service.upsertPortfolioTradingAccount(request))
+                .expectNextMatches(acc -> existingUuid.equals(acc.getUuid()))
+                .verifyComplete();
+
+            verify(portfolioTradingAccountsApi, never()).deletePortfolioTradingAccount(any());
+            verify(portfolioTradingAccountsApi).patchPortfolioTradingAccount(
+                otherDefaultUuid.toString(), clearDefaultRequest);
+            verify(portfolioTradingAccountsApi).patchPortfolioTradingAccount(existingUuid.toString(), request);
+        }
+
+        @Test
+        @DisplayName("patch fails with default conflict — clears other defaults and retries patch")
+        void upsertPortfolioTradingAccount_patchFails_withDefaultConflict_clearsDefaultsAndRetriesPatch() {
+            // Arrange
+            UUID existingUuid = UUID.randomUUID();
+            UUID otherDefaultUuid = UUID.randomUUID();
+            UUID portfolioUuid = UUID.randomUUID();
+
+            PortfolioTradingAccount existing = mock(PortfolioTradingAccount.class);
+            when(existing.getUuid()).thenReturn(existingUuid);
+            when(existing.getPortfolio()).thenReturn(portfolioUuid);
+            when(existing.getAccountId()).thenReturn("ACC-DEF");
+            when(existing.getExternalAccountId()).thenReturn("EXT-DEF");
+
+            PortfolioTradingAccount otherDefault = mock(PortfolioTradingAccount.class);
+            when(otherDefault.getUuid()).thenReturn(otherDefaultUuid);
+            when(otherDefault.getPortfolio()).thenReturn(portfolioUuid);
+            when(otherDefault.getAccountId()).thenReturn("ACC-OTHER-DEF");
+            when(otherDefault.getExternalAccountId()).thenReturn("EXT-OTHER-DEF");
+            when(otherDefault.getIsInternal()).thenReturn(true);
+
+            PortfolioTradingAccountRequest clearDefaultRequest = new PortfolioTradingAccountRequest()
+                .portfolio(portfolioUuid)
+                .accountId("ACC-OTHER-DEF")
+                .externalAccountId("EXT-OTHER-DEF")
+                .isDefault(false)
+                .isInternal(true);
+
+            PortfolioTradingAccount patched = mock(PortfolioTradingAccount.class);
+            when(patched.getUuid()).thenReturn(existingUuid);
+
+            PortfolioTradingAccountRequest request = new PortfolioTradingAccountRequest()
+                .portfolio(portfolioUuid)
+                .accountId("ACC-DEF")
+                .externalAccountId("EXT-DEF")
+                .isDefault(true)
+                .isInternal(false);
+
+            when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+                eq(1), isNull(), isNull(), eq("EXT-DEF"), isNull(), isNull(), eq(portfolioUuid.toString())))
+                .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of(existing))));
+
+            String defaultConflictBody = "{\"errors\":{\"is_default\":"
+                + "[\"A default trading account already exists for this portfolio.\"]}}";
+            when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+                isNull(), isNull(), isNull(), isNull(), eq(true), isNull(), eq(portfolioUuid.toString())))
+                .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of(otherDefault))));
+            when(portfolioTradingAccountsApi.patchPortfolioTradingAccount(
+                otherDefaultUuid.toString(), clearDefaultRequest))
+                .thenReturn(Mono.just(otherDefault));
+            when(portfolioTradingAccountsApi.patchPortfolioTradingAccount(existingUuid.toString(), request))
+                .thenReturn(Mono.error(WebClientResponseException.create(
+                    HttpStatus.BAD_REQUEST.value(), "Bad Request",
+                    HttpHeaders.EMPTY, defaultConflictBody.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8)))
+                .thenReturn(Mono.just(patched));
+
+            // Act & Assert
+            StepVerifier.create(service.upsertPortfolioTradingAccount(request))
+                .expectNextMatches(acc -> existingUuid.equals(acc.getUuid()))
+                .verifyComplete();
+
+            verify(portfolioTradingAccountsApi, never()).deletePortfolioTradingAccount(any());
+            verify(portfolioTradingAccountsApi, times(2)).patchPortfolioTradingAccount(existingUuid.toString(), request);
+        }
+
+        @Test
+        @DisplayName("patch fails with non-conflict WebClientResponseException — falls back to existing account")
         void upsertPortfolioTradingAccount_patchFails_withWebClientException_fallsBackToExisting() {
             // Arrange
             UUID existingUuid = UUID.randomUUID();
             UUID portfolioUuid = UUID.randomUUID();
 
-            PortfolioTradingAccount existing = Mockito.mock(PortfolioTradingAccount.class);
+            PortfolioTradingAccount existing = mock(PortfolioTradingAccount.class);
             when(existing.getUuid()).thenReturn(existingUuid);
+            when(existing.getPortfolio()).thenReturn(portfolioUuid);
+            when(existing.getAccountId()).thenReturn("ACC-003");
             when(existing.getExternalAccountId()).thenReturn("EXT-003");
 
             PortfolioTradingAccountRequest request = new PortfolioTradingAccountRequest()
@@ -204,7 +451,7 @@ class InvestmentPortfolioServiceTest {
                 .results(List.of(existing));
 
             when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
-                eq(1), isNull(), isNull(), eq("EXT-003"), isNull(), isNull(), isNull()))
+                eq(1), isNull(), isNull(), eq("EXT-003"), isNull(), isNull(), eq(portfolioUuid.toString())))
                 .thenReturn(Mono.just(accountList));
 
             when(portfolioTradingAccountsApi.patchPortfolioTradingAccount(
@@ -231,8 +478,10 @@ class InvestmentPortfolioServiceTest {
             UUID existingUuid = UUID.randomUUID();
             UUID portfolioUuid = UUID.randomUUID();
 
-            PortfolioTradingAccount existing = Mockito.mock(PortfolioTradingAccount.class);
+            PortfolioTradingAccount existing = mock(PortfolioTradingAccount.class);
             when(existing.getUuid()).thenReturn(existingUuid);
+            when(existing.getPortfolio()).thenReturn(portfolioUuid);
+            when(existing.getAccountId()).thenReturn("ACC-004");
             when(existing.getExternalAccountId()).thenReturn("EXT-004");
 
             PortfolioTradingAccountRequest request = new PortfolioTradingAccountRequest()
@@ -246,7 +495,7 @@ class InvestmentPortfolioServiceTest {
                 .results(List.of(existing));
 
             when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
-                eq(1), isNull(), isNull(), eq("EXT-004"), isNull(), isNull(), isNull()))
+                eq(1), isNull(), isNull(), eq("EXT-004"), isNull(), isNull(), eq(portfolioUuid.toString())))
                 .thenReturn(Mono.just(accountList));
 
             when(portfolioTradingAccountsApi.patchPortfolioTradingAccount(
@@ -266,9 +515,9 @@ class InvestmentPortfolioServiceTest {
             // Arrange
             UUID portfolioUuid = UUID.randomUUID();
 
-            PortfolioTradingAccount acc1 = Mockito.mock(PortfolioTradingAccount.class);
+            PortfolioTradingAccount acc1 = mock(PortfolioTradingAccount.class);
             when(acc1.getUuid()).thenReturn(UUID.randomUUID());
-            PortfolioTradingAccount acc2 = Mockito.mock(PortfolioTradingAccount.class);
+            PortfolioTradingAccount acc2 = mock(PortfolioTradingAccount.class);
             when(acc2.getUuid()).thenReturn(UUID.randomUUID());
 
             PortfolioTradingAccountRequest request = new PortfolioTradingAccountRequest()
@@ -279,7 +528,7 @@ class InvestmentPortfolioServiceTest {
                 .isInternal(false);
 
             when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
-                eq(1), isNull(), isNull(), eq("EXT-005"), isNull(), isNull(), isNull()))
+                eq(1), isNull(), isNull(), eq("EXT-005"), isNull(), isNull(), eq(portfolioUuid.toString())))
                 .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList()
                     .results(List.of(acc1, acc2))));
 
@@ -351,7 +600,7 @@ class InvestmentPortfolioServiceTest {
                 .verifyComplete();
 
             verify(portfolioApi, never()).listPortfolios(
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
         }
 
         @Test
@@ -368,7 +617,7 @@ class InvestmentPortfolioServiceTest {
 
             // Account 1: list returns empty → create fails
             when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
-                eq(1), isNull(), isNull(), eq("ACC-FAIL-001"), isNull(), isNull(), isNull()))
+                eq(1), isNull(), isNull(), eq("ACC-FAIL-001"), isNull(), isNull(), eq(portfolioUuid1.toString())))
                 .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of())));
             when(portfolioTradingAccountsApi.createPortfolioTradingAccount(
                 argThat(r -> r != null && "ACC-FAIL-001".equals(r.getExternalAccountId()))))
@@ -376,10 +625,10 @@ class InvestmentPortfolioServiceTest {
 
             // Account 2: list returns empty → create succeeds
             UUID createdUuid = UUID.randomUUID();
-            PortfolioTradingAccount created = Mockito.mock(PortfolioTradingAccount.class);
+            PortfolioTradingAccount created = mock(PortfolioTradingAccount.class);
             when(created.getUuid()).thenReturn(createdUuid);
             when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
-                eq(1), isNull(), isNull(), eq("ACC-OK-002"), isNull(), isNull(), isNull()))
+                eq(1), isNull(), isNull(), eq("ACC-OK-002"), isNull(), isNull(), eq(portfolioUuid2.toString())))
                 .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of())));
             when(portfolioTradingAccountsApi.createPortfolioTradingAccount(
                 argThat(r -> r != null && "ACC-OK-002".equals(r.getExternalAccountId()))))
@@ -419,7 +668,7 @@ class InvestmentPortfolioServiceTest {
             mockPortfolioFound(externalId, portfolioUuid);
 
             when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
-                eq(1), isNull(), isNull(), eq("ACC-ALL-FAIL"), isNull(), isNull(), isNull()))
+                eq(1), isNull(), isNull(), eq("ACC-ALL-FAIL"), isNull(), isNull(), eq(portfolioUuid.toString())))
                 .thenReturn(Mono.error(new RuntimeException("API failure")));
 
             List<InvestmentPortfolioTradingAccount> input = List.of(
@@ -463,7 +712,7 @@ class InvestmentPortfolioServiceTest {
             UUID portfolioUuid = UUID.randomUUID();
             UUID newUuid = UUID.randomUUID();
 
-            PortfolioTradingAccount created = Mockito.mock(PortfolioTradingAccount.class);
+            PortfolioTradingAccount created = mock(PortfolioTradingAccount.class);
             when(created.getUuid()).thenReturn(newUuid);
             when(created.getExternalAccountId()).thenReturn("EXT-NEW");
 
@@ -474,6 +723,7 @@ class InvestmentPortfolioServiceTest {
                 .isDefault(true)
                 .isInternal(false);
 
+            mockNoTradingAccountConflicts(portfolioUuid, "ACC-NEW", "EXT-NEW", true);
             when(portfolioTradingAccountsApi.createPortfolioTradingAccount(request))
                 .thenReturn(Mono.just(created));
 
@@ -543,16 +793,17 @@ class InvestmentPortfolioServiceTest {
             PortfolioList patched = buildPortfolioList(portfolioUuid, externalId, OffsetDateTime.now().minusMonths(6));
             PortfolioList fallbackCreated = buildPortfolioList(UUID.randomUUID(), externalId, OffsetDateTime.now().minusMonths(6));
 
-            PaginatedPortfolioListList paginatedList = Mockito.mock(PaginatedPortfolioListList.class);
+            PaginatedPortfolioListList paginatedList = mock(PaginatedPortfolioListList.class);
             when(paginatedList.getResults()).thenReturn(List.of(existing));
             when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
                 isNull(), eq(externalId), isNull(), isNull(), eq(1),
-                isNull(), isNull(), isNull(), isNull()))
+                isNull(), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(paginatedList));
             when(portfolioApi.createPortfolio(any(), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(fallbackCreated));
             when(portfolioApi.patchPortfolio(eq(portfolioUuid.toString()), isNull(), isNull(), isNull(), any()))
                 .thenReturn(Mono.just(patched));
+            mockNoExistingDeposits();
 
             Map<String, List<UUID>> clientsByLeExternalId = Map.of(leExternalId, List.of(clientUuid));
 
@@ -563,6 +814,87 @@ class InvestmentPortfolioServiceTest {
 
             verify(portfolioApi).patchPortfolio(eq(portfolioUuid.toString()), isNull(), isNull(), isNull(), any());
             verify(portfolioApi, never()).createPortfolio(any(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("patch portfolio — preserves existing activated date when no deposits exist")
+        void upsertInvestmentPortfolios_patch_preservesExistingActivatedWithoutDeposits() {
+            UUID portfolioUuid = UUID.randomUUID();
+            UUID productId = UUID.randomUUID();
+            String externalId = "PORTFOLIO-EXT-KEEP-ACTIVATED";
+            String leExternalId = "LE-KEEP-ACTIVATED";
+            UUID clientUuid = UUID.randomUUID();
+            OffsetDateTime existingActivated = OffsetDateTime.now().minusMonths(6);
+
+            InvestmentArrangement arrangement = buildArrangement(externalId, "Keep Activated Portfolio", productId,
+                leExternalId);
+            PortfolioList existing = buildPortfolioList(portfolioUuid, externalId, existingActivated);
+            PortfolioList patched = buildPortfolioList(portfolioUuid, externalId, existingActivated);
+
+            PaginatedPortfolioListList paginatedList = mock(PaginatedPortfolioListList.class);
+            when(paginatedList.getResults()).thenReturn(List.of(existing));
+            when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
+                isNull(), eq(externalId), isNull(), isNull(), eq(1),
+                isNull(), isNull(), isNull(), isNull(), isNull()))
+                .thenReturn(Mono.just(paginatedList));
+            when(portfolioApi.patchPortfolio(eq(portfolioUuid.toString()), isNull(), isNull(), isNull(), any()))
+                .thenReturn(Mono.just(patched));
+            mockNoExistingDeposits();
+
+            StepVerifier.create(service.upsertInvestmentPortfolios(arrangement,
+                    Map.of(leExternalId, List.of(clientUuid))))
+                .expectNextMatches(p -> portfolioUuid.equals(p.getUuid()))
+                .verifyComplete();
+
+            ArgumentCaptor<PatchedPortfolioUpdateRequest> requestCaptor =
+                ArgumentCaptor.forClass(PatchedPortfolioUpdateRequest.class);
+            verify(portfolioApi).patchPortfolio(eq(portfolioUuid.toString()), isNull(), isNull(), isNull(),
+                requestCaptor.capture());
+            assertThat(requestCaptor.getValue().getActivated()).isEqualTo(existingActivated);
+        }
+
+        @Test
+        @DisplayName("patch portfolio — aligns activated with earliest existing deposit date")
+        void upsertInvestmentPortfolios_patch_alignsActivatedWithFirstDeposit() {
+            UUID portfolioUuid = UUID.randomUUID();
+            UUID productId = UUID.randomUUID();
+            String externalId = "PORTFOLIO-EXT-ACTIVATED-DEPOSIT";
+            String leExternalId = "LE-ACTIVATED-DEPOSIT";
+            UUID clientUuid = UUID.randomUUID();
+            OffsetDateTime depositDate = OffsetDateTime.now().minusMonths(6);
+
+            InvestmentArrangement arrangement = buildArrangement(externalId, "Activated Deposit Portfolio", productId,
+                leExternalId);
+            PortfolioList existing = buildPortfolioList(portfolioUuid, externalId, depositDate.minusDays(2));
+            PortfolioList patched = buildPortfolioList(portfolioUuid, externalId, depositDate);
+
+            PaginatedPortfolioListList paginatedList = mock(PaginatedPortfolioListList.class);
+            when(paginatedList.getResults()).thenReturn(List.of(existing));
+            when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
+                isNull(), eq(externalId), isNull(), isNull(), eq(1),
+                isNull(), isNull(), isNull(), isNull(), isNull()))
+                .thenReturn(Mono.just(paginatedList));
+            when(portfolioApi.patchPortfolio(eq(portfolioUuid.toString()), isNull(), isNull(), isNull(), any()))
+                .thenReturn(Mono.just(patched));
+
+            Deposit existingDeposit = mock(Deposit.class);
+            when(existingDeposit.getCompletedAt()).thenReturn(depositDate);
+            PaginatedDepositList depositList = mock(PaginatedDepositList.class);
+            when(depositList.getResults()).thenReturn(List.of(existingDeposit));
+            when(paymentsApi.listDeposits(isNull(), isNull(), isNull(), isNull(), isNull(),
+                isNull(), eq(portfolioUuid), isNull(), isNull(), isNull()))
+                .thenReturn(Mono.just(depositList));
+
+            StepVerifier.create(service.upsertInvestmentPortfolios(arrangement,
+                    Map.of(leExternalId, List.of(clientUuid))))
+                .expectNextMatches(p -> portfolioUuid.equals(p.getUuid()))
+                .verifyComplete();
+
+            ArgumentCaptor<PatchedPortfolioUpdateRequest> requestCaptor =
+                ArgumentCaptor.forClass(PatchedPortfolioUpdateRequest.class);
+            verify(portfolioApi).patchPortfolio(eq(portfolioUuid.toString()), isNull(), isNull(), isNull(),
+                requestCaptor.capture());
+            assertThat(requestCaptor.getValue().getActivated()).isEqualTo(depositDate);
         }
 
         @Test
@@ -577,11 +909,11 @@ class InvestmentPortfolioServiceTest {
 
             InvestmentArrangement arrangement = buildArrangement(externalId, "New Portfolio", productId, leExternalId);
 
-            PaginatedPortfolioListList emptyList = Mockito.mock(PaginatedPortfolioListList.class);
+            PaginatedPortfolioListList emptyList = mock(PaginatedPortfolioListList.class);
             when(emptyList.getResults()).thenReturn(List.of());
             when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
                 isNull(), eq(externalId), isNull(), isNull(), eq(1),
-                isNull(), isNull(), isNull(), isNull()))
+                isNull(), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(emptyList));
 
             PortfolioList created = buildPortfolioList(portfolioUuid, externalId, OffsetDateTime.now().minusMonths(6));
@@ -600,6 +932,116 @@ class InvestmentPortfolioServiceTest {
         }
 
         @Test
+        @DisplayName("create portfolio — forwards arrangement extraData on create request")
+        void upsertInvestmentPortfolios_create_forwardsExtraData() {
+            UUID portfolioUuid = UUID.randomUUID();
+            UUID productId = UUID.randomUUID();
+            String externalId = "PORTFOLIO-EXT-EXTRA-CREATE";
+            String leExternalId = "LE-EXTRA-CREATE";
+            UUID clientUuid = UUID.randomUUID();
+            Map<String, String> extraData = Map.of("riskLevel", "Low", "ignoreMarketHoursForTest", "false");
+
+            InvestmentArrangement arrangement = buildArrangement(externalId, "Extra Create Portfolio", productId,
+                leExternalId);
+            when(arrangement.getExtraData()).thenReturn(extraData);
+
+            PaginatedPortfolioListList emptyList = mock(PaginatedPortfolioListList.class);
+            when(emptyList.getResults()).thenReturn(List.of());
+            when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
+                isNull(), eq(externalId), isNull(), isNull(), eq(1),
+                isNull(), isNull(), isNull(), isNull(), isNull()))
+                .thenReturn(Mono.just(emptyList));
+
+            PortfolioList created = buildPortfolioList(portfolioUuid, externalId, OffsetDateTime.now().minusMonths(6));
+            when(portfolioApi.createPortfolio(any(), isNull(), isNull(), isNull()))
+                .thenReturn(Mono.just(created));
+
+            StepVerifier.create(service.upsertInvestmentPortfolios(arrangement,
+                    Map.of(leExternalId, List.of(clientUuid))))
+                .expectNextMatches(p -> portfolioUuid.equals(p.getUuid()))
+                .verifyComplete();
+
+            ArgumentCaptor<IntegrationPortfolioCreateRequest> requestCaptor =
+                ArgumentCaptor.forClass(IntegrationPortfolioCreateRequest.class);
+            verify(portfolioApi).createPortfolio(requestCaptor.capture(), isNull(), isNull(), isNull());
+            assertThat(requestCaptor.getValue().getExtraData()).isEqualTo(extraData);
+        }
+
+        @Test
+        @DisplayName("patch portfolio — forwards arrangement extraData on patch request")
+        void upsertInvestmentPortfolios_patch_forwardsExtraData() {
+            UUID portfolioUuid = UUID.randomUUID();
+            UUID productId = UUID.randomUUID();
+            String externalId = "PORTFOLIO-EXT-EXTRA-PATCH";
+            String leExternalId = "LE-EXTRA-PATCH";
+            UUID clientUuid = UUID.randomUUID();
+            Map<String, String> extraData = Map.of("riskLevel", "High");
+
+            InvestmentArrangement arrangement = buildArrangement(externalId, "Extra Patch Portfolio", productId,
+                leExternalId);
+            when(arrangement.getExtraData()).thenReturn(extraData);
+
+            PortfolioList existing = buildPortfolioList(portfolioUuid, externalId, OffsetDateTime.now().minusMonths(6));
+            PortfolioList patched = buildPortfolioList(portfolioUuid, externalId, OffsetDateTime.now().minusMonths(6));
+
+            PaginatedPortfolioListList paginatedList = mock(PaginatedPortfolioListList.class);
+            when(paginatedList.getResults()).thenReturn(List.of(existing));
+            when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
+                isNull(), eq(externalId), isNull(), isNull(), eq(1),
+                isNull(), isNull(), isNull(), isNull(), isNull()))
+                .thenReturn(Mono.just(paginatedList));
+            when(portfolioApi.patchPortfolio(eq(portfolioUuid.toString()), isNull(), isNull(), isNull(), any()))
+                .thenReturn(Mono.just(patched));
+            mockNoExistingDeposits();
+
+            StepVerifier.create(service.upsertInvestmentPortfolios(arrangement,
+                    Map.of(leExternalId, List.of(clientUuid))))
+                .expectNextMatches(p -> portfolioUuid.equals(p.getUuid()))
+                .verifyComplete();
+
+            ArgumentCaptor<PatchedPortfolioUpdateRequest> requestCaptor =
+                ArgumentCaptor.forClass(PatchedPortfolioUpdateRequest.class);
+            verify(portfolioApi).patchPortfolio(eq(portfolioUuid.toString()), isNull(), isNull(), isNull(),
+                requestCaptor.capture());
+            assertThat(requestCaptor.getValue().getExtraData()).isEqualTo(extraData);
+        }
+
+        @Test
+        @DisplayName("create portfolio — leaves extraData null when arrangement has none")
+        void upsertInvestmentPortfolios_create_nullExtraDataWhenAbsent() {
+            UUID portfolioUuid = UUID.randomUUID();
+            UUID productId = UUID.randomUUID();
+            String externalId = "PORTFOLIO-EXT-NO-EXTRA";
+            String leExternalId = "LE-NO-EXTRA";
+            UUID clientUuid = UUID.randomUUID();
+
+            InvestmentArrangement arrangement = buildArrangement(externalId, "No Extra Portfolio", productId,
+                leExternalId);
+            when(arrangement.getExtraData()).thenReturn(null);
+
+            PaginatedPortfolioListList emptyList = mock(PaginatedPortfolioListList.class);
+            when(emptyList.getResults()).thenReturn(List.of());
+            when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
+                isNull(), eq(externalId), isNull(), isNull(), eq(1),
+                isNull(), isNull(), isNull(), isNull(), isNull()))
+                .thenReturn(Mono.just(emptyList));
+
+            PortfolioList created = buildPortfolioList(portfolioUuid, externalId, OffsetDateTime.now().minusMonths(6));
+            when(portfolioApi.createPortfolio(any(), isNull(), isNull(), isNull()))
+                .thenReturn(Mono.just(created));
+
+            StepVerifier.create(service.upsertInvestmentPortfolios(arrangement,
+                    Map.of(leExternalId, List.of(clientUuid))))
+                .expectNextMatches(p -> portfolioUuid.equals(p.getUuid()))
+                .verifyComplete();
+
+            ArgumentCaptor<IntegrationPortfolioCreateRequest> requestCaptor =
+                ArgumentCaptor.forClass(IntegrationPortfolioCreateRequest.class);
+            verify(portfolioApi).createPortfolio(requestCaptor.capture(), isNull(), isNull(), isNull());
+            assertThat(requestCaptor.getValue().getExtraData()).isNull();
+        }
+
+        @Test
         @DisplayName("patch fails with WebClientResponseException — falls back to existing portfolio")
         void upsertInvestmentPortfolios_patchFails_withWebClientException_fallsBackToExisting() {
             // Arrange
@@ -612,17 +1054,18 @@ class InvestmentPortfolioServiceTest {
             InvestmentArrangement arrangement = buildArrangement(externalId, "Patch Fail Portfolio", productId, leExternalId);
             PortfolioList existing = buildPortfolioList(portfolioUuid, externalId, OffsetDateTime.now().minusMonths(6));
 
-            PaginatedPortfolioListList paginatedList = Mockito.mock(PaginatedPortfolioListList.class);
+            PaginatedPortfolioListList paginatedList = mock(PaginatedPortfolioListList.class);
             when(paginatedList.getResults()).thenReturn(List.of(existing));
             when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
                 isNull(), eq(externalId), isNull(), isNull(), eq(1),
-                isNull(), isNull(), isNull(), isNull()))
+                isNull(), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(paginatedList));
 
             when(portfolioApi.patchPortfolio(eq(portfolioUuid.toString()), isNull(), isNull(), isNull(), any()))
                 .thenReturn(Mono.error(WebClientResponseException.create(
                     HttpStatus.UNPROCESSABLE_ENTITY.value(), "Unprocessable Entity",
                     HttpHeaders.EMPTY, "patch error".getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8)));
+            mockNoExistingDeposits();
 
             Map<String, List<UUID>> clientsByLeExternalId = Map.of(leExternalId, List.of(clientUuid));
 
@@ -647,11 +1090,11 @@ class InvestmentPortfolioServiceTest {
             PortfolioList p1 = buildPortfolioList(UUID.randomUUID(), externalId, OffsetDateTime.now().minusMonths(6));
             PortfolioList p2 = buildPortfolioList(UUID.randomUUID(), externalId, OffsetDateTime.now().minusMonths(6));
 
-            PaginatedPortfolioListList paginatedList = Mockito.mock(PaginatedPortfolioListList.class);
+            PaginatedPortfolioListList paginatedList = mock(PaginatedPortfolioListList.class);
             when(paginatedList.getResults()).thenReturn(List.of(p1, p2));
             when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
                 isNull(), eq(externalId), isNull(), isNull(), eq(1),
-                isNull(), isNull(), isNull(), isNull()))
+                isNull(), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(paginatedList));
 
             // Act & Assert
@@ -702,18 +1145,18 @@ class InvestmentPortfolioServiceTest {
             InvestmentArrangement arrangement2 = buildArrangement(externalId2, "Portfolio 2", productId, leExternalId);
 
             // Stub listPortfolios per externalId — both return empty (no existing portfolio)
-            PaginatedPortfolioListList emptyList1 = Mockito.mock(PaginatedPortfolioListList.class);
+            PaginatedPortfolioListList emptyList1 = mock(PaginatedPortfolioListList.class);
             when(emptyList1.getResults()).thenReturn(List.of());
             when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
                 isNull(), eq(externalId1), isNull(), isNull(), eq(1),
-                isNull(), isNull(), isNull(), isNull()))
+                isNull(), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(emptyList1));
 
-            PaginatedPortfolioListList emptyList2 = Mockito.mock(PaginatedPortfolioListList.class);
+            PaginatedPortfolioListList emptyList2 = mock(PaginatedPortfolioListList.class);
             when(emptyList2.getResults()).thenReturn(List.of());
             when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
                 isNull(), eq(externalId2), isNull(), isNull(), eq(1),
-                isNull(), isNull(), isNull(), isNull()))
+                isNull(), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(emptyList2));
 
             // createPortfolio is called once per arrangement — chain returns so each call gets the right result
@@ -756,15 +1199,15 @@ class InvestmentPortfolioServiceTest {
             InvestmentArrangement failArrangement = buildArrangement(
                 failExternalId, "Fail Portfolio", productId, leExternalId);
 
-            PaginatedPortfolioListList emptyList = Mockito.mock(PaginatedPortfolioListList.class);
+            PaginatedPortfolioListList emptyList = mock(PaginatedPortfolioListList.class);
             when(emptyList.getResults()).thenReturn(List.of());
             when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
                 isNull(), eq(successExternalId), isNull(), isNull(), eq(1),
-                isNull(), isNull(), isNull(), isNull()))
+                isNull(), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(emptyList));
             when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
                 isNull(), eq(failExternalId), isNull(), isNull(), eq(1),
-                isNull(), isNull(), isNull(), isNull()))
+                isNull(), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.error(new RuntimeException("list portfolios failed")));
 
             PortfolioList created = buildPortfolioList(portfolioUuid, successExternalId,
@@ -795,11 +1238,11 @@ class InvestmentPortfolioServiceTest {
             when(arrangement.getInitialCash()).thenReturn(BigDecimal.valueOf(25_000));
             when(arrangement.getWithdrawalAmount()).thenReturn(BigDecimal.valueOf(1_500));
 
-            PaginatedPortfolioListList emptyList = Mockito.mock(PaginatedPortfolioListList.class);
+            PaginatedPortfolioListList emptyList = mock(PaginatedPortfolioListList.class);
             when(emptyList.getResults()).thenReturn(List.of());
             when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
                 isNull(), eq(externalId), isNull(), isNull(), eq(1),
-                isNull(), isNull(), isNull(), isNull()))
+                isNull(), isNull(), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(emptyList));
 
             PortfolioList created = buildPortfolioList(portfolioUuid, externalId,
@@ -810,8 +1253,8 @@ class InvestmentPortfolioServiceTest {
             StepVerifier.create(service.upsertPortfolios(
                     List.of(arrangement), Map.of(leExternalId, List.of(clientUuid))))
                 .expectNextMatches(list -> list.size() == 1
-                    && BigDecimal.valueOf(25_000).equals(list.getFirst().getInitialCash())
-                    && BigDecimal.valueOf(1_500).equals(list.getFirst().getWithdrawalAmount()))
+                    && BigDecimal.valueOf(25_000).compareTo(list.getFirst().getInitialCash()) == 0
+                    && BigDecimal.valueOf(1_500).compareTo(list.getFirst().getWithdrawalAmount()) == 0)
                 .verifyComplete();
         }
     }
@@ -849,7 +1292,7 @@ class InvestmentPortfolioServiceTest {
                 isNull(), eq(portfolioUuid), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(new PaginatedDepositList().results(List.of())));
 
-            Deposit created = Mockito.mock(Deposit.class);
+            Deposit created = mock(Deposit.class);
             when(created.getAmount()).thenReturn(10_000d);
             when(paymentsApi.createDeposit(any(DepositRequest.class)))
                 .thenReturn(Mono.just(created));
@@ -871,14 +1314,14 @@ class InvestmentPortfolioServiceTest {
                 OffsetDateTime.now().minusMonths(6));
             InvestmentPortfolio investmentPortfolio = InvestmentPortfolio.builder().portfolio(portfolio).build();
 
-            Deposit existingDeposit = Mockito.mock(Deposit.class);
+            Deposit existingDeposit = mock(Deposit.class);
             when(existingDeposit.getAmount()).thenReturn(4_000d);
 
             when(paymentsApi.listDeposits(isNull(), isNull(), isNull(), isNull(), isNull(),
                 isNull(), eq(portfolioUuid), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(new PaginatedDepositList().results(List.of(existingDeposit))));
 
-            Deposit topUpDeposit = Mockito.mock(Deposit.class);
+            Deposit topUpDeposit = mock(Deposit.class);
             when(topUpDeposit.getAmount()).thenReturn(6_000d);
             when(paymentsApi.createDeposit(any(DepositRequest.class)))
                 .thenReturn(Mono.just(topUpDeposit));
@@ -900,14 +1343,14 @@ class InvestmentPortfolioServiceTest {
                 OffsetDateTime.now().minusMonths(6));
             InvestmentPortfolio investmentPortfolio = InvestmentPortfolio.builder().portfolio(portfolio).build();
 
-            Deposit existingDeposit = Mockito.mock(Deposit.class);
+            Deposit existingDeposit = mock(Deposit.class);
             when(existingDeposit.getAmount()).thenReturn(10_000d);
 
             when(paymentsApi.listDeposits(isNull(), isNull(), isNull(), isNull(), isNull(),
                 isNull(), eq(portfolioUuid), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(new PaginatedDepositList().results(List.of(existingDeposit))));
 
-            Deposit fallbackDeposit = Mockito.mock(Deposit.class);
+            Deposit fallbackDeposit = mock(Deposit.class);
             when(paymentsApi.createDeposit(any())).thenReturn(Mono.just(fallbackDeposit));
             // Act & Assert
             StepVerifier.create(service.upsertDeposits(investmentPortfolio))
@@ -930,7 +1373,7 @@ class InvestmentPortfolioServiceTest {
                 isNull(), eq(portfolioUuid), isNull(), isNull(), isNull()))
                 .thenReturn(Mono.just(new PaginatedDepositList().results(null)));
 
-            Deposit created = Mockito.mock(Deposit.class);
+            Deposit created = mock(Deposit.class);
             when(created.getAmount()).thenReturn(10_000d);
             when(paymentsApi.createDeposit(any(DepositRequest.class)))
                 .thenReturn(Mono.just(created));
@@ -1048,7 +1491,7 @@ class InvestmentPortfolioServiceTest {
                 .portfolio(portfolio)
                 .build();
 
-            IntegrationWithdrawalList existing = Mockito.mock(IntegrationWithdrawalList.class);
+            IntegrationWithdrawalList existing = mock(IntegrationWithdrawalList.class);
             when(existing.getAmount()).thenReturn(200d);
 
             when(paymentsApi.listWithdrawals(isNull(), isNull(), isNull(), isNull(), isNull(),
@@ -1081,7 +1524,7 @@ class InvestmentPortfolioServiceTest {
                 .portfolio(portfolio)
                 .build();
 
-            IntegrationWithdrawalList existing = Mockito.mock(IntegrationWithdrawalList.class);
+            IntegrationWithdrawalList existing = mock(IntegrationWithdrawalList.class);
             when(existing.getAmount()).thenReturn(500d);
             when(existing.getPortfolio()).thenReturn(portfolioUuid);
             when(existing.getCompletedAt()).thenReturn(completedAt);
@@ -1147,11 +1590,12 @@ class InvestmentPortfolioServiceTest {
                     HttpHeaders.EMPTY, "downstream error".getBytes(StandardCharsets.UTF_8),
                     StandardCharsets.UTF_8)));
 
-            // Act & Assert — dummy object: same portfolioUuid, default withdrawal amount, activated + 4 days
+            // Act & Assert — dummy object: same portfolioUuid, default withdrawal amount, completed today
             StepVerifier.create(service.upsertWithdrawals(investmentPortfolio))
                 .expectNextMatches(w -> portfolioUuid.equals(w.getPortfolio())
                     && w.getAmount() == 500d
-                    && activated.plusDays(4).equals(w.getCompletedAt()))
+                    && w.getCompletedAt() != null
+                    && w.getCompletedAt().toLocalDate().equals(java.time.LocalDate.now(java.time.ZoneOffset.UTC)))
                 .verifyComplete();
 
             verify(paymentsApi, never()).createWithdrawal(any());
@@ -1176,7 +1620,8 @@ class InvestmentPortfolioServiceTest {
             StepVerifier.create(service.upsertWithdrawals(investmentPortfolio))
                 .expectNextMatches(w -> portfolioUuid.equals(w.getPortfolio())
                     && w.getAmount() == 500d
-                    && activated.plusDays(4).equals(w.getCompletedAt()))
+                    && w.getCompletedAt() != null
+                    && w.getCompletedAt().toLocalDate().equals(java.time.LocalDate.now(java.time.ZoneOffset.UTC)))
                 .verifyComplete();
 
             verify(paymentsApi, never()).createWithdrawal(any());
@@ -1212,7 +1657,7 @@ class InvestmentPortfolioServiceTest {
             // Arrange
             InvestmentArrangement arrangement = buildArrangementWithProductType(
                 "ARR-UNKNOWN-TYPE", "Unknown Type Arrangement", "UNKNOWN_TYPE");
-            InvestmentData investmentData = Mockito.mock(InvestmentData.class);
+            InvestmentData investmentData = mock(InvestmentData.class);
 
             // Act & Assert
             StepVerifier.create(service.upsertInvestmentProducts(investmentData, List.of(arrangement)))
@@ -1229,14 +1674,14 @@ class InvestmentPortfolioServiceTest {
             InvestmentArrangement arrangement = buildArrangementWithProductType(
                 externalId, "Self Trading Patch", ProductTypeEnum.SELF_TRADING.getValue());
 
-            InvestmentData investmentData = Mockito.mock(InvestmentData.class);
+            InvestmentData investmentData = mock(InvestmentData.class);
             when(investmentData.getModelPortfolios()).thenReturn(List.of());
 
             PortfolioProduct existingProduct = buildPortfolioProduct(productUuid, ProductTypeEnum.SELF_TRADING);
             PortfolioProduct patched = buildPortfolioProduct(productUuid, ProductTypeEnum.SELF_TRADING);
             PortfolioProduct fallbackCreated = buildPortfolioProduct(UUID.randomUUID(), ProductTypeEnum.SELF_TRADING);
 
-            PaginatedPortfolioProductList productList = Mockito.mock(PaginatedPortfolioProductList.class);
+            PaginatedPortfolioProductList productList = mock(PaginatedPortfolioProductList.class);
             when(productList.getResults()).thenReturn(List.of(existingProduct));
             when(productsApi.listPortfolioProducts(any(), isNull(), isNull(),
                 eq(1), isNull(), isNull(), isNull(), isNull(), isNull(), any(),
@@ -1268,10 +1713,10 @@ class InvestmentPortfolioServiceTest {
             InvestmentArrangement arrangement = buildArrangementWithProductType(
                 externalId, "Self Trading New", ProductTypeEnum.SELF_TRADING.getValue());
 
-            InvestmentData investmentData = Mockito.mock(InvestmentData.class);
+            InvestmentData investmentData = mock(InvestmentData.class);
             when(investmentData.getModelPortfolios()).thenReturn(List.of());
 
-            PaginatedPortfolioProductList emptyList = Mockito.mock(PaginatedPortfolioProductList.class);
+            PaginatedPortfolioProductList emptyList = mock(PaginatedPortfolioProductList.class);
             when(emptyList.getResults()).thenReturn(List.of());
             when(productsApi.listPortfolioProducts(any(), isNull(), isNull(),
                 eq(1), isNull(), isNull(), isNull(), isNull(), isNull(), any(),
@@ -1302,15 +1747,15 @@ class InvestmentPortfolioServiceTest {
             InvestmentArrangement arrangement = buildArrangementWithProductType(
                 externalId, "Robo Arrangement", ProductTypeEnum.ROBO_ADVISOR.getValue());
 
-            ModelPortfolio modelPortfolio = Mockito.mock(ModelPortfolio.class);
+            ModelPortfolio modelPortfolio = mock(ModelPortfolio.class);
             when(modelPortfolio.getUuid()).thenReturn(modelUuid);
             when(modelPortfolio.getRiskLevel()).thenReturn(3);
             when(modelPortfolio.getProductTypeEnum()).thenReturn(ProductTypeEnum.ROBO_ADVISOR);
 
-            InvestmentData investmentData = Mockito.mock(InvestmentData.class);
+            InvestmentData investmentData = mock(InvestmentData.class);
             when(investmentData.getModelPortfolios()).thenReturn(List.of(modelPortfolio));
 
-            PaginatedPortfolioProductList emptyList = Mockito.mock(PaginatedPortfolioProductList.class);
+            PaginatedPortfolioProductList emptyList = mock(PaginatedPortfolioProductList.class);
             when(emptyList.getResults()).thenReturn(List.of());
             when(productsApi.listPortfolioProducts(any(), isNull(), isNull(),
                 eq(1), isNull(), isNull(), eq(3), isNull(), isNull(), any(),
@@ -1338,7 +1783,7 @@ class InvestmentPortfolioServiceTest {
             InvestmentArrangement arrangement = buildArrangementWithProductType(
                 externalId, "Robo No Model", ProductTypeEnum.ROBO_ADVISOR.getValue());
 
-            InvestmentData investmentData = Mockito.mock(InvestmentData.class);
+            InvestmentData investmentData = mock(InvestmentData.class);
             when(investmentData.getModelPortfolios()).thenReturn(List.of());
 
             // Act & Assert
@@ -1357,10 +1802,10 @@ class InvestmentPortfolioServiceTest {
             InvestmentArrangement arr2 = buildArrangementWithProductType(
                 "ARR-DEDUP-002", "Dedup 2", ProductTypeEnum.SELF_TRADING.getValue());
 
-            InvestmentData investmentData = Mockito.mock(InvestmentData.class);
+            InvestmentData investmentData = mock(InvestmentData.class);
             when(investmentData.getModelPortfolios()).thenReturn(List.of());
 
-            PaginatedPortfolioProductList emptyList = Mockito.mock(PaginatedPortfolioProductList.class);
+            PaginatedPortfolioProductList emptyList = mock(PaginatedPortfolioProductList.class);
             when(emptyList.getResults()).thenReturn(List.of());
             when(productsApi.listPortfolioProducts(any(), isNull(), isNull(),
                 eq(1), isNull(), isNull(), isNull(), isNull(), isNull(), any(),
@@ -1387,12 +1832,12 @@ class InvestmentPortfolioServiceTest {
             InvestmentArrangement arrangement = buildArrangementWithProductType(
                 "ARR-PATCH-FAIL", "Patch Fail", ProductTypeEnum.SELF_TRADING.getValue());
 
-            InvestmentData investmentData = Mockito.mock(InvestmentData.class);
+            InvestmentData investmentData = mock(InvestmentData.class);
             when(investmentData.getModelPortfolios()).thenReturn(List.of());
 
             PortfolioProduct existingProduct = buildPortfolioProduct(productUuid, ProductTypeEnum.SELF_TRADING);
 
-            PaginatedPortfolioProductList productList = Mockito.mock(PaginatedPortfolioProductList.class);
+            PaginatedPortfolioProductList productList = mock(PaginatedPortfolioProductList.class);
             when(productList.getResults()).thenReturn(List.of(existingProduct));
             when(productsApi.listPortfolioProducts(any(), isNull(), isNull(),
                 eq(1), isNull(), isNull(), isNull(), isNull(), isNull(), any(),
@@ -1416,7 +1861,7 @@ class InvestmentPortfolioServiceTest {
 //        @Test
 //        @DisplayName("null arrangements list — throws NullPointerException immediately")
 //        void upsertInvestmentProducts_nullArrangements_throwsNullPointerException() {
-//            InvestmentData investmentData = Mockito.mock(InvestmentData.class);
+//            InvestmentData investmentData = mock(InvestmentData.class);
 //            StepVerifier.create(service.upsertInvestmentProducts(investmentData, null))
 //                .expectError(NullPointerException.class)
 //                .verify();
@@ -1431,12 +1876,20 @@ class InvestmentPortfolioServiceTest {
      * Builds a mocked {@link PortfolioList} with the given UUID, externalId, and activation date.
      */
     private PortfolioList buildPortfolioList(UUID portfolioUuid, String externalId, OffsetDateTime activated) {
-        PortfolioList portfolio = Mockito.mock(PortfolioList.class);
+        PortfolioList portfolio = mock(PortfolioList.class);
         when(portfolio.getUuid()).thenReturn(portfolioUuid);
         when(portfolio.getExternalId()).thenReturn(externalId);
         when(portfolio.getActivated()).thenReturn(activated);
         when(portfolio.getStatus()).thenReturn(StatusA3dEnum.ACTIVE);
         return portfolio;
+    }
+
+    private void mockNoExistingDeposits() {
+        PaginatedDepositList emptyDeposits = mock(PaginatedDepositList.class);
+        when(emptyDeposits.getResults()).thenReturn(List.of());
+        when(paymentsApi.listDeposits(isNull(), isNull(), isNull(), isNull(), isNull(),
+            isNull(), any(UUID.class), isNull(), isNull(), isNull()))
+            .thenReturn(Mono.just(emptyDeposits));
     }
 
     /**
@@ -1445,7 +1898,7 @@ class InvestmentPortfolioServiceTest {
      * should override these stubs for non-SELF_TRADING types.
      */
     private PortfolioProduct buildPortfolioProduct(UUID uuid, ProductTypeEnum productType) {
-        PortfolioProduct product = Mockito.mock(PortfolioProduct.class);
+        PortfolioProduct product = mock(PortfolioProduct.class);
         when(product.getUuid()).thenReturn(uuid);
         when(product.getProductType()).thenReturn(productType);
         when(product.getAdviceEngine()).thenReturn(null);
@@ -1460,7 +1913,7 @@ class InvestmentPortfolioServiceTest {
      */
     private InvestmentArrangement buildArrangement(String externalId, String name,
         UUID productId, String legalEntityExternalId) {
-        InvestmentArrangement arrangement = Mockito.mock(InvestmentArrangement.class);
+        InvestmentArrangement arrangement = mock(InvestmentArrangement.class);
         when(arrangement.getExternalId()).thenReturn(externalId);
         when(arrangement.getName()).thenReturn(name);
         when(arrangement.getInvestmentProductId()).thenReturn(productId);
@@ -1476,7 +1929,7 @@ class InvestmentPortfolioServiceTest {
      */
     private InvestmentArrangement buildArrangementWithProductType(String externalId, String name,
         String productTypeValue) {
-        InvestmentArrangement arrangement = Mockito.mock(InvestmentArrangement.class);
+        InvestmentArrangement arrangement = mock(InvestmentArrangement.class);
         when(arrangement.getExternalId()).thenReturn(externalId);
         when(arrangement.getName()).thenReturn(name);
         when(arrangement.getProductTypeExternalId()).thenReturn(productTypeValue);
@@ -1488,18 +1941,36 @@ class InvestmentPortfolioServiceTest {
 
 
     /**
+     * Stubs list calls used during delete-and-recreate conflict resolution to return no matching rows.
+     */
+    private void mockNoTradingAccountConflicts(UUID portfolioUuid, String accountId, String externalAccountId,
+        boolean isDefault) {
+        when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+            isNull(), isNull(), eq(accountId), isNull(), isNull(), isNull(), eq(portfolioUuid.toString())))
+            .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of())));
+        when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+            isNull(), isNull(), isNull(), eq(externalAccountId), isNull(), isNull(), eq(portfolioUuid.toString())))
+            .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of())));
+        if (isDefault) {
+            when(portfolioTradingAccountsApi.listPortfolioTradingAccounts(
+                isNull(), isNull(), isNull(), isNull(), eq(true), isNull(), eq(portfolioUuid.toString())))
+                .thenReturn(Mono.just(new PaginatedPortfolioTradingAccountList().results(List.of())));
+        }
+    }
+
+    /**
      * Stubs {@link PortfolioApi#listPortfolios} to return an existing portfolio with the given UUID.
      * Used in trading account tests that need a resolved portfolio UUID.
      */
     private void mockPortfolioFound(String externalId, UUID portfolioUuid) {
         PortfolioList portfolioList = buildPortfolioList(portfolioUuid, externalId,
             OffsetDateTime.now().minusMonths(6));
-        PaginatedPortfolioListList paginatedList = Mockito.mock(PaginatedPortfolioListList.class);
+        PaginatedPortfolioListList paginatedList = mock(PaginatedPortfolioListList.class);
         when(paginatedList.getResults()).thenReturn(List.of(portfolioList));
 
         when(portfolioApi.listPortfolios(isNull(), isNull(), isNull(),
             isNull(), eq(externalId), isNull(), isNull(), eq(1),
-            isNull(), isNull(), isNull(), isNull()))
+            isNull(), isNull(), isNull(), isNull(), isNull()))
             .thenReturn(Mono.just(paginatedList));
     }
 }

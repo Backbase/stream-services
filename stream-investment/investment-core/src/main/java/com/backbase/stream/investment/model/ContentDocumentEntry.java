@@ -18,6 +18,8 @@ import org.springframework.core.io.Resource;
 @Builder
 public class ContentDocumentEntry {
 
+    @JsonProperty("external_id")
+    private String externalId;
     private String name;
     private String description;
     private List<String> tags;
@@ -26,5 +28,6 @@ public class ContentDocumentEntry {
     private Map<String, String> extraData;
     private String document;
     private Resource documentResource;
+    private Map<String, Map<String, String>> translations;
 
 }

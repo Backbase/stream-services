@@ -1,7 +1,106 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
-## [10.6.2]
+## [11.9.0]
+### Added
+- Approvals: policies can define an `expression` (operators `and`, `or`, `then`), for example sequential approval
+  policies. These policies are created through the Approval Management Service API v1; policies without an
+  `expression` keep using Service API v2 unchanged. A policy with an `expression` and non-empty `items` or
+  `logicalItems` is rejected. Unlike Service API v2, approval-service rejects an `expression` that is equivalent to an
+  existing policy in the same scope.
+### Deprecated
+- Approvals: `Policy.items`, `Policy.logicalItems`, `PolicyItem` and `PolicyLogicalItem` are deprecated in favour of
+  `Policy.expression`, and will be removed in a future major version.
+
+## [11.8.0]
+### Added
+- MAINT-45622: bump stream-legal-entity spec version
+
+## [11.7.0]
+### Added
+- MAINT-45622: `PhoneNumber` (used by `User.mobileNumber`) has optional `countryCode` (for example `+1`) and `countryIsoCode` (for example `US`) fields, matching `PartyPhoneNumber`. Stream does not use them yet; they are passed through for consumers such as bootstrap-engine.
+
+## [11.6.0]
+### Changed
+- Update BSJ to include translations data for investment asset categories, content entries, document entries, and assets
+
+## [11.5.0]
+### Fixed
+- MAINT-45235: Assigning permissions no longer fails with `You can not mix the same function group with and without data groups combinations` when a reference job role and a same-named local copy are both visible. `AccessGroupService.setupFunctionGroups` keeps an already resolved job role id (when the name matches), otherwise resolves a local (DEFAULT) job role to the one owned by the service agreement and any other job role to the REFERENCE one, and always sets the service agreement id together with the id (also for job roles created in the same run). `AccessGroupService.setupJobRoleForSa`, `CustomerAccessGroupSaga` and `UpdatedServiceAgreementSaga` use the same resolution.
+
+## [11.4.0]
+### Changed
+- **Breaking:** Migrate Transaction Manager client from service-api **v3** to **v4** (v3 removed in 2026.10). Composition OpenAPI `$ref`s pin `transaction-manager-service-api-v4.3.0`; `stream-dbs-clients` codegen uses `transaction-manager-service-api-v4*.yaml`.
+- **Breaking:** `sequenceNumber` is required on composition push API (HTTP 400 if missing/invalid) and on the Stream transaction event schema. For event/pull/bootstrap ingest paths that map into DBS models, Stream defaults blank/invalid values to a numeric `externalId` (≤20 chars) or `"0"`.
+
+## [11.3.0]
+### Fixed
+- MAINT-45235: Ingestion no longer fails with `Duplicate key ... (attempted merging values class FunctionGroupItem ...)` when a service agreement has a local (CUSTOM) job role with the same name as a reference job role, for example after copying a reference job role in the UI. `LegalEntitySaga`, `ServiceAgreementSagaV2`, `ProductIngestionSaga` and `ApprovalSaga` now resolve job roles by name through `FunctionGroupUtils.functionGroupsByName`, which prefers the REFERENCE job role on a name clash and logs a warning.
+
+## [11.2.0]
+### Changed
+- Investment buy fixed assets for savings plan portfolios
+
+## [11.1.0]
+### Changed
+- Investment ingest orders only for assets that match the portfolio currency
+
+## [11.0.0]
+### Changed
+- Upgrade to SSDK 22.0.0 (Spring Boot 4.1.1), boat-maven-plugin 0.19.1 and Backbase BOM 2026.09.2-LTS in preparation for the 2026.10 breaking release
+- Upgrade Spring Cloud to 2025.1.3 and import spring-cloud-contract-dependencies 5.0.3 explicitly
+- Upgrade FixtureMonkey to 1.2.3
+- **Breaking:** `UserProfileService.updateUserProfile` and `UserProfileMapper.toUpdate` now use `GetUserProfile` (`ReplaceUserProfile` was removed from the user-profile-manager spec)
+- Composition specs reference payment-order-service-api v3.23.0
+
+## [10.17.1]
+### Added
+- Fixed the order of the parameters in the method removePermissionsForUser in AccessGroupService
+
+## [10.17.0]
+### Changed
+- Fix deposits, orders, withdrawals, activity tab in investment
+
+## [10.16.0]
+### Changed
+- Add externalId to the model portfolio, documents, news entries in investment
+
+## [10.15.0]
+### Changed
+- Fix for Investment Portfolio products create failing due to uniques validation
+
+## [10.14.0]
+### Changed
+- Fix for Investment Portfolio trading accounts patch failing due to uniques validation
+
+## [10.13.0]
+### Changed
+- Add partyGroups to party ingestion
+
+## [10.12.0]
+- Update BSJ to include the new translations data for investment portfolio products
+
+## [10.11.0]
+### Changed
+- Added accountHolderType in contact account model to facilitate CoP in Contact Manager
+- Added verificationBehaviour in contact account model to facilitate CoP in Caboose
+- Updated bom version to 2026.07 to ingest the accountHolderType in contact account
+
+## [10.10.0]
+### Changed
+- Updated stream-investment to be able to seed intraday prices to all the assets
+- fix valuation and activation date in investment
+
+## [10.9.0]
+### Changed
+- Add product-document links in investment
+
+## [10.8.0]
+### Changed
+- Updated stream-investment to be able to seed extra_data to investment portfolio
+- fix content entry seeding issue in investment
+
+## [10.7.0]
 ### Changed
 - Updated stream-investment to be able to seed to investment caboose
 
