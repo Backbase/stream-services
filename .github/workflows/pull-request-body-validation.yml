@@ -10,12 +10,15 @@ name: Pull Request Body Validation
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
+permissions:
+  contents: read
+  pull-requests: read
 jobs:
   pull-request-validation:
     runs-on: ubuntu-latest
     steps:
       - name: Check PR description
-        uses: JJ/github-pr-contains-action@releases/v10
+        uses: JJ/github-pr-contains-action@43fcaf34d8462de9359ce2a6c8b469d6a13354c8 # releases/v10
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           bodyDoesNotContain: "A few sentences describing the overall goals of the pull request's commits"

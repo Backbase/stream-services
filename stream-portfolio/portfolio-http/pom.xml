@@ -5,7 +5,7 @@
     <parent>
         <groupId>com.backbase.stream</groupId>
         <artifactId>stream-http-starter-parent</artifactId>
-        <version>11.8.0</version>
+        <version>11.10.0</version>
         <relativePath>../../stream-sdk/stream-starter-parents/stream-http-starter-parent</relativePath>
     </parent>
 
@@ -22,7 +22,7 @@
         <checkstyle.disable.checks>true</checkstyle.disable.checks>
         <archunit.skip>true</archunit.skip>
 
-        <wiremock.version>3.0.1</wiremock.version>
+        <wiremock.version>3.13.2</wiremock.version>
     </properties>
 
     <dependencies>
