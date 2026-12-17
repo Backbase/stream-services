@@ -1,6 +1,10 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [11.10.0]
+### Added
+- TAR-1706 : Investment seed strategies
+
 ## [11.9.0]
 ### Added
 - Approvals: policies can define an `expression` (operators `and`, `or`, `then`), for example sequential approval
