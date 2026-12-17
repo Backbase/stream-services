@@ -26,4 +26,6 @@ public class InvestmentArrangement {
     private UUID investmentProductId;
     private List<String> legalEntityIds;
 
+    private List<String> members;
+
 }
