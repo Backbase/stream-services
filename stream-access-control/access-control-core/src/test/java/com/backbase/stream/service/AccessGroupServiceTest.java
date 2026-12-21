@@ -1,9 +1,13 @@
 package com.backbase.stream.service;
 
+import static com.backbase.accesscontrol.assignpermissions.api.integration.v1.model.BatchResponseItemExtended.StatusEnum.HTTP_STATUS_BAD_REQUEST;
+import static com.backbase.accesscontrol.assignpermissions.api.integration.v1.model.BatchResponseItemExtended.StatusEnum.HTTP_STATUS_INTERNAL_SERVER_ERROR;
+import static com.backbase.accesscontrol.assignpermissions.api.integration.v1.model.BatchResponseItemExtended.StatusEnum.HTTP_STATUS_OK;
 import static com.backbase.stream.LambdaAssertions.assertEqualsTo;
 import static com.backbase.stream.WebClientTestUtils.buildWebResponseExceptionMono;
 import static com.backbase.stream.legalentity.model.LegalEntityStatus.ENABLED;
 import static java.util.Arrays.asList;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -90,6 +94,7 @@ import com.backbase.stream.product.task.BatchProductIngestionMode;
 import com.backbase.stream.product.task.ProductGroupTask;
 import com.backbase.stream.utils.BatchResponseUtils;
 import com.backbase.stream.worker.exception.StreamTaskException;
+import com.backbase.stream.worker.model.TaskHistory;
 import com.backbase.stream.worker.model.StreamTask;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
@@ -680,6 +685,126 @@ class AccessGroupServiceTest {
         Assertions.assertSame(batchProductGroupTask, result);
 
         verify(assignPermissionsIntegrationApi, never()).batchUpdateUserPermissions(anyList());
+    }
+
+    @Test
+    void assignPermissionsBatchSkipsUserWithPendingPermissionAssignment() {
+        when(accessControlProperties.isSkipPendingApprovals()).thenReturn(true);
+        // Given: user-2 already has a permission assignment waiting for approval, user-1 does not
+        BatchProductGroupTask task = givenReplaceTaskForTwoUsers();
+        when(assignPermissionsIntegrationApi.batchUpdateUserPermissions(any())).thenReturn(Flux.just(
+            assignPermissionsItem("user-1", HTTP_STATUS_OK, List.of()),
+            assignPermissionsItem("user-2", HTTP_STATUS_BAD_REQUEST, List.of(
+                "There is already pending permission assignment for the given user and service agreement"))));
+
+        // When
+        BatchProductGroupTask result = subject.assignPermissionsBatch(task, usersPermissionsForTwoUsers()).block();
+
+        // Then: the ingestion goes on and only user-2 is reported as skipped
+        Assertions.assertSame(task, result);
+        assertThat(task.getHistory())
+            .filteredOn(history -> history.getSeverity() != TaskHistory.Severity.INFO)
+            .singleElement()
+            .satisfies(history -> {
+                assertThat(history.getSeverity()).isEqualTo(TaskHistory.Severity.WARN);
+                assertThat(history.getResult()).isEqualTo("skipped");
+                assertThat(history.getMessage()).contains("user-2", "sa-external-id", "waiting for approval");
+            });
+    }
+
+    @Test
+    void assignPermissionsBatchFailsOnOtherBadRequestItem() {
+        when(accessControlProperties.isSkipPendingApprovals()).thenReturn(true);
+        // Given: user-2 is refused for a reason other than a pending permission assignment
+        BatchProductGroupTask task = givenReplaceTaskForTwoUsers();
+        when(assignPermissionsIntegrationApi.batchUpdateUserPermissions(any())).thenReturn(Flux.just(
+            assignPermissionsItem("user-1", HTTP_STATUS_OK, List.of()),
+            assignPermissionsItem("user-2", HTTP_STATUS_BAD_REQUEST, List.of("Function group does not exist"))));
+
+        // When / Then
+        StepVerifier.create(subject.assignPermissionsBatch(task, usersPermissionsForTwoUsers()))
+            .expectErrorSatisfies(e -> assertThat(e)
+                .isInstanceOf(StreamTaskException.class)
+                .cause()
+                .isInstanceOf(WebClientResponseException.class)
+                .hasMessageContaining("Function group does not exist"))
+            .verify();
+    }
+
+    @Test
+    void assignPermissionsBatchFailsOnBadRequestItemWithoutErrors() {
+        when(accessControlProperties.isSkipPendingApprovals()).thenReturn(true);
+        // Given: a refused item without error messages is not treated as a pending permission assignment
+        BatchProductGroupTask task = givenReplaceTaskForTwoUsers();
+        when(assignPermissionsIntegrationApi.batchUpdateUserPermissions(any())).thenReturn(Flux.just(
+            assignPermissionsItem("user-2", HTTP_STATUS_BAD_REQUEST, null)));
+
+        // When / Then
+        StepVerifier.create(subject.assignPermissionsBatch(task, usersPermissionsForTwoUsers()))
+            .expectError(StreamTaskException.class)
+            .verify();
+    }
+
+    @Test
+    void assignPermissionsBatchFailsOnServerErrorItemMentioningPendingAssignment() {
+        when(accessControlProperties.isSkipPendingApprovals()).thenReturn(true);
+        // Given: only a 400 item is a refused pending permission assignment
+        BatchProductGroupTask task = givenReplaceTaskForTwoUsers();
+        when(assignPermissionsIntegrationApi.batchUpdateUserPermissions(any())).thenReturn(Flux.just(
+            assignPermissionsItem("user-2", HTTP_STATUS_INTERNAL_SERVER_ERROR, List.of(
+                "There is already pending permission assignment for the given user and service agreement"))));
+
+        // When / Then
+        StepVerifier.create(subject.assignPermissionsBatch(task, usersPermissionsForTwoUsers()))
+            .expectError(StreamTaskException.class)
+            .verify();
+    }
+
+    @Test
+    void assignPermissionsBatchFailsOnPendingPermissionAssignmentWhenSkippingIsOff() {
+        // Given: skipping is off, which is the default
+        BatchProductGroupTask task = givenReplaceTaskForTwoUsers();
+        when(assignPermissionsIntegrationApi.batchUpdateUserPermissions(any())).thenReturn(Flux.just(
+            assignPermissionsItem("user-2", HTTP_STATUS_BAD_REQUEST, List.of(
+                "There is already pending permission assignment for the given user and service agreement"))));
+
+        // When / Then
+        StepVerifier.create(subject.assignPermissionsBatch(task, usersPermissionsForTwoUsers()))
+            .expectError(StreamTaskException.class)
+            .verify();
+        assertThat(task.getHistory()).noneMatch(history -> history.getSeverity() == TaskHistory.Severity.WARN);
+    }
+
+    private static BatchProductGroupTask givenReplaceTaskForTwoUsers() {
+        BatchProductGroupTask task = new BatchProductGroupTask().data(
+            new BatchProductGroup().serviceAgreement(
+                new ServiceAgreement().externalId("sa-external-id").internalId("sa-internal-id")));
+        // REPLACE with complete data needs no lookups of existing permissions
+        task.setIngestionMode(BatchProductIngestionMode.REPLACE);
+        return task;
+    }
+
+    private static Map<User, Map<BusinessFunctionGroup, List<BaseProductGroup>>> usersPermissionsForTwoUsers() {
+        Map<User, Map<BusinessFunctionGroup, List<BaseProductGroup>>> usersPermissions = new HashMap<>();
+        for (String user : List.of("user-1", "user-2")) {
+            usersPermissions.put(new User().internalId(user + "-internal-id").externalId(user),
+                Map.of(new BusinessFunctionGroup().id("job-role-id").name("job-role")
+                        .serviceAgreementId("sa-internal-id"),
+                    List.of(new BaseProductGroup().internalId("data-group-id").name("data-group-name")
+                        .productGroupType(BaseProductGroup.ProductGroupTypeEnum.ARRANGEMENTS))));
+        }
+        return usersPermissions;
+    }
+
+    private static com.backbase.accesscontrol.assignpermissions.api.integration.v1.model.BatchResponseItemExtended
+        assignPermissionsItem(String externalUserId,
+        com.backbase.accesscontrol.assignpermissions.api.integration.v1.model.BatchResponseItemExtended.StatusEnum status,
+        List<String> errors) {
+        return new com.backbase.accesscontrol.assignpermissions.api.integration.v1.model.BatchResponseItemExtended()
+            .resourceId(externalUserId)
+            .externalServiceAgreementId("sa-external-id")
+            .status(status)
+            .errors(errors);
     }
 
     @Test

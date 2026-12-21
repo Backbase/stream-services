@@ -17,4 +17,11 @@ public class AccessControlConfigurationProperties {
 
     @Min(1)
     private int concurrency = 1;
+
+    /**
+     * When {@code true}, a user whose permission assignment access-control refuses because another assignment for
+     * this user and service agreement is waiting for approval is skipped with a warning, and the other users are still
+     * assigned. When {@code false}, the default, such a refusal fails the ingestion.
+     */
+    private boolean skipPendingApprovals = false;
 }

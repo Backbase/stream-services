@@ -66,6 +66,12 @@ public class UserService {
     public static final String REMOVED_PREFIX = "REMOVED_";
     public static final String ARCHIVED_PREFIX = "archived_";
 
+    /**
+     * Error key user-manager returns, with {@code 403 Forbidden}, when an identity update is requested for a user that
+     * already has a change waiting for approval.
+     */
+    static final String APPROVAL_ALREADY_EXISTS = "APPROVAL_ALREADY_EXISTS";
+
     private final UserMapper mapper = Mappers.getMapper(UserMapper.class);
     private final RealmMapper realmMapper = Mappers.getMapper(RealmMapper.class);
 
@@ -370,6 +376,14 @@ public class UserService {
             replaceIdentity.additions(user.getAdditions());
             return identityManagementApi.updateIdentity(user.getInternalId(), replaceIdentity)
                 .onErrorResume(WebClientResponseException.class, e -> {
+                    if (isApprovalAlreadyExists(e)) {
+                        logIdentityUpdateSkipped(user);
+                        streamTask.warn("user", "update-identity-attributes-and-additions", "skipped",
+                            user.getExternalId(), user.getInternalId(),
+                            "Identity %s not updated: a change for this user is waiting for approval in user-manager",
+                            user.getExternalId());
+                        return Mono.empty();
+                    }
                     log.error("Error updating identity: {} Response: {}", user.getExternalId(), e.getResponseBodyAsString());
                     String message = "Failed to update identity: " + user.getExternalId();
                     streamTask.error("user", "update-identity-attributes-and-additions", "failed",
@@ -502,6 +516,10 @@ public class UserService {
                         if(userManagementProperties.isUpdateIdentity()) {
                             return identityManagementApi.updateIdentity(user.getInternalId(), updateIdentityRequest)
                                 .onErrorResume(WebClientResponseException.class, e -> {
+                                    if (isApprovalAlreadyExists(e)) {
+                                        logIdentityUpdateSkipped(user);
+                                        return Mono.empty();
+                                    }
                                     log.error("Failed to update identity: {}", e.getResponseBodyAsString(), e);
                                     return Mono.error(e);
                                 });
@@ -510,6 +528,24 @@ public class UserService {
                         return Mono.just(updateIdentityRequest);
                         }
                 ).thenReturn(user);
+    }
+
+    /**
+     * Whether user-manager refused an identity update because the user already has a change waiting for approval, and
+     * such a refusal is to be skipped ({@code backbase.stream.user.management.skip-pending-approvals}). The user cannot
+     * be updated until that approval is approved or rejected, so the update is skipped instead of failing the whole
+     * ingestion.
+     */
+    private boolean isApprovalAlreadyExists(WebClientResponseException e) {
+        return userManagementProperties.isSkipPendingApprovals()
+            && e.getStatusCode().value() == HttpStatus.FORBIDDEN.value()
+            && e.getResponseBodyAsString().contains(APPROVAL_ALREADY_EXISTS);
+    }
+
+    private static void logIdentityUpdateSkipped(User user) {
+        log.warn("Identity {} (internal id {}) was NOT updated: a change for this user is already waiting for approval "
+                + "in user-manager ({}). Approve or reject it, then ingest again to apply the update.",
+            user.getExternalId(), user.getInternalId(), APPROVAL_ALREADY_EXISTS);
     }
 
     /**

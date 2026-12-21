@@ -128,6 +128,11 @@ public class AccessGroupService {
     public static final String SETUP_FUNCTION_GROUP = "setup-function-group";
     public static final String SETUP_JOB_ROLE = "setup-job-role";
     private static final String FAILED = "failed";
+    /**
+     * Error access-control returns, in a {@code 400} batch item, when a user already has a permission assignment
+     * waiting for approval in the service agreement.
+     */
+    static final String PENDING_PERMISSION_ASSIGNMENT = "There is already pending permission assignment";
 
     @NonNull
     private final UserManagementApi usersApi;
@@ -620,6 +625,7 @@ public class AccessGroupService {
                         .collect(Collectors.joining(",")));
                 return Flux.fromIterable(partitionList(map(userPermissionsList), 1000))
                     .flatMap(assignPermissionsIntegrationApi::batchUpdateUserPermissions)
+                    .filter(r -> !skipPendingPermissionAssignment(task, r))
                     .map(r -> batchResponseUtils.checkBatchResponseItem(r, "Permissions Update",
                         r.getStatus().toString(), r.getResourceId(), r.getErrors()))
                     .doOnNext(
@@ -637,6 +643,35 @@ public class AccessGroupService {
                     .collectList();
             })
             .thenReturn(task);
+    }
+
+    /**
+     * Access-control refuses to assign permissions to a user who already has a permission assignment waiting for
+     * approval in the same service agreement. That user cannot be updated until the approval is approved or rejected,
+     * so, when {@code backbase.stream.access.control.skip-pending-approvals} is on, the item is skipped with a warning
+     * instead of failing the whole ingestion. The other users in the batch are not affected.
+     *
+     * @return {@code true} if skipping is on and the item was refused only because of a pending permission
+     *     assignment.
+     */
+    private boolean skipPendingPermissionAssignment(BatchProductGroupTask task,
+        com.backbase.accesscontrol.assignpermissions.api.integration.v1.model.BatchResponseItemExtended item) {
+        boolean pending = accessControlProperties.isSkipPendingApprovals()
+            && item.getStatus()
+            == com.backbase.accesscontrol.assignpermissions.api.integration.v1.model.BatchResponseItemExtended.StatusEnum.HTTP_STATUS_BAD_REQUEST
+            && item.getErrors() != null
+            && item.getErrors().stream()
+                .anyMatch(error -> error != null && error.contains(PENDING_PERMISSION_ASSIGNMENT));
+        if (pending) {
+            log.warn("Permissions for user {} in service agreement {} were NOT assigned: a permission assignment for "
+                    + "this user is already waiting for approval in access-control. Approve or reject it, then ingest "
+                    + "again to apply the permissions. Errors: {}",
+                item.getResourceId(), item.getExternalServiceAgreementId(), item.getErrors());
+            task.warn(ACCESS_GROUP, "assign-permissions", "skipped", item.getExternalServiceAgreementId(), null,
+                "Permissions for user %s in service agreement %s not assigned: a permission assignment is waiting "
+                    + "for approval", item.getResourceId(), item.getExternalServiceAgreementId());
+        }
+        return pending;
     }
 
     private List<AssignUserPermissionsBatch> map(List<UserWithPermissions> userPermissionsList) {

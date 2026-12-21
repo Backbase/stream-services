@@ -33,6 +33,7 @@ import java.util.Optional;
 import com.backbase.stream.product.task.ProductGroupTask;
 import com.backbase.stream.worker.exception.StreamTaskException;
 import com.backbase.stream.worker.model.StreamTask;
+import com.backbase.stream.worker.model.TaskHistory;
 import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
@@ -588,6 +589,138 @@ class UserServiceTest {
         StepVerifier.create(result)
             .expectError(WebClientResponseException.class)
             .verify();
+    }
+
+    @Test
+    void update_Identity_skipsUpdateWhenApprovalAlreadyExists() {
+        userManagementProperties.setSkipPendingApprovals(true);
+        final String userId = UUID.randomUUID().toString();
+        when(identityManagementApi.getIdentity(anyString())).thenReturn(Mono.just(new GetIdentity().externalId(userId)));
+        when(identityManagementApi.updateIdentity(anyString(), any())).thenReturn(Mono.error(approvalAlreadyExists()));
+
+        User user = new User().internalId(userId).externalId("maddison");
+        Mono<User> result = subject.updateIdentity(user);
+
+        StepVerifier.create(result)
+            .expectNext(user)
+            .expectComplete()
+            .verify();
+    }
+
+    @Test
+    void update_Identity_failsOnOtherForbiddenError() {
+        userManagementProperties.setSkipPendingApprovals(true);
+        final String userId = UUID.randomUUID().toString();
+        when(identityManagementApi.getIdentity(anyString())).thenReturn(Mono.just(new GetIdentity().externalId(userId)));
+        when(identityManagementApi.updateIdentity(anyString(), any())).thenReturn(Mono.error(
+            WebClientResponseException.create(403, "Forbidden", new HttpHeaders(),
+                "{\"message\":\"Access denied\",\"key\":\"FORBIDDEN_ERROR\"}".getBytes(StandardCharsets.UTF_8),
+                StandardCharsets.UTF_8)));
+
+        User user = new User().internalId(userId);
+        Mono<User> result = subject.updateIdentity(user);
+
+        StepVerifier.create(result)
+            .expectError(WebClientResponseException.Forbidden.class)
+            .verify();
+    }
+
+    @Test
+    void update_Identity_failsOnOtherStatusMentioningApprovalAlreadyExists() {
+        userManagementProperties.setSkipPendingApprovals(true);
+        final String userId = UUID.randomUUID().toString();
+        when(identityManagementApi.getIdentity(anyString())).thenReturn(Mono.just(new GetIdentity().externalId(userId)));
+        when(identityManagementApi.updateIdentity(anyString(), any())).thenReturn(Mono.error(
+            WebClientResponseException.create(400, "Bad Request", new HttpHeaders(),
+                APPROVAL_ALREADY_EXISTS_BODY.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8)));
+
+        User user = new User().internalId(userId);
+        Mono<User> result = subject.updateIdentity(user);
+
+        StepVerifier.create(result)
+            .expectError(WebClientResponseException.BadRequest.class)
+            .verify();
+    }
+
+    @Test
+    void createOrImportIdentityUserSkipsUpdateWhenApprovalAlreadyExists() {
+        userManagementProperties.setSkipPendingApprovals(true);
+        final String internalId = "someInternalId";
+        final String externalId = "someExternalId";
+        when(identityManagementApi.importIdentity(any()))
+            .thenReturn(Mono.just(new CreateIdentityResponse().externalId(externalId).internalId(internalId)));
+        when(identityManagementApi.updateIdentity(eq(internalId), any())).thenReturn(Mono.error(approvalAlreadyExists()));
+
+        User user = new User().externalId(externalId).attributes(Map.of("someKey", "someValue"))
+            .identityLinkStrategy(IMPORT_FROM_IDENTIY);
+        ProductGroupTask task = new ProductGroupTask();
+
+        StepVerifier.create(subject.createOrImportIdentityUser(user, "someLegalEntityId", task))
+            .expectNext(user)
+            .expectComplete()
+            .verify();
+
+        Assertions.assertTrue(task.getHistory().stream().anyMatch(history ->
+            history.getSeverity() == TaskHistory.Severity.WARN
+                && "skipped".equals(history.getResult())
+                && history.getMessage().contains(externalId)));
+    }
+
+    @Test
+    void createOrImportIdentityUserFailsOnOtherUpdateError() {
+        userManagementProperties.setSkipPendingApprovals(true);
+        final String internalId = "someInternalId";
+        final String externalId = "someExternalId";
+        when(identityManagementApi.importIdentity(any()))
+            .thenReturn(Mono.just(new CreateIdentityResponse().externalId(externalId).internalId(internalId)));
+        when(identityManagementApi.updateIdentity(eq(internalId), any())).thenReturn(Mono.error(
+            WebClientResponseException.create(500, "Internal Server Error", new HttpHeaders(),
+                "Error response".getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8)));
+
+        User user = new User().externalId(externalId).attributes(Map.of("someKey", "someValue"))
+            .identityLinkStrategy(IMPORT_FROM_IDENTIY);
+
+        StepVerifier.create(subject.createOrImportIdentityUser(user, "someLegalEntityId", new ProductGroupTask()))
+            .expectError(StreamTaskException.class)
+            .verify();
+    }
+
+    @Test
+    void update_Identity_failsWhenApprovalAlreadyExistsAndSkippingIsOff() {
+        final String userId = UUID.randomUUID().toString();
+        when(identityManagementApi.getIdentity(anyString())).thenReturn(Mono.just(new GetIdentity().externalId(userId)));
+        when(identityManagementApi.updateIdentity(anyString(), any())).thenReturn(Mono.error(approvalAlreadyExists()));
+
+        Mono<User> result = subject.updateIdentity(new User().internalId(userId));
+
+        StepVerifier.create(result)
+            .expectError(WebClientResponseException.Forbidden.class)
+            .verify();
+    }
+
+    @Test
+    void createOrImportIdentityUserFailsWhenApprovalAlreadyExistsAndSkippingIsOff() {
+        final String internalId = "someInternalId";
+        final String externalId = "someExternalId";
+        when(identityManagementApi.importIdentity(any()))
+            .thenReturn(Mono.just(new CreateIdentityResponse().externalId(externalId).internalId(internalId)));
+        when(identityManagementApi.updateIdentity(eq(internalId), any())).thenReturn(Mono.error(approvalAlreadyExists()));
+
+        User user = new User().externalId(externalId).attributes(Map.of("someKey", "someValue"))
+            .identityLinkStrategy(IMPORT_FROM_IDENTIY);
+
+        StepVerifier.create(subject.createOrImportIdentityUser(user, "someLegalEntityId", new ProductGroupTask()))
+            .expectError(StreamTaskException.class)
+            .verify();
+    }
+
+    private static final String APPROVAL_ALREADY_EXISTS_BODY =
+        "{\"message\":\"Approval already exists\",\"key\":\"FORBIDDEN_ERROR\",\"errors\":[{\"message\":"
+            + "\"Approval already exists\",\"key\":\"user.get.error.message.APPROVAL_ALREADY_EXISTS\",\"context\":{}}]}";
+
+    private static WebClientResponseException approvalAlreadyExists() {
+        return WebClientResponseException.create(403, "Forbidden", new HttpHeaders(),
+            APPROVAL_ALREADY_EXISTS_BODY.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8);
     }
 
     @Test
