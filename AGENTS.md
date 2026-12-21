@@ -155,6 +155,7 @@ mvn verify -Dskip.integration.tests=true                     # or -Dskip.unit.te
 - Patch-level changes use `hotfix/` branches. PRs into `support/<major>.<minor>.x` (keep the literal `.x`) must come from `hotfix/` branches.
 - Docs- and CI-only changes: put `[skip bump]` in the commit message or use a `nobump/` branch. Changes only to `*.md`, `docs/`, `LICENSE.txt`, `.github/`, `e2e-tests/` or `helm/` do not build or release.
 - Commit titles start with the Jira key when there is one: `MAINT-12345: <summary>`.
-- Every releasable PR updates `CHANGELOG.md`: `## [X.Y.Z]` (the next version CI will produce, no date), with `### Added|Changed|Fixed|Deprecated|Removed`. Start bullets with the Jira key, and incompatible changes with `**Breaking:**`.
+- Every releasable PR adds a section at the top of `CHANGELOG.md`: `## [X.Y.Z]` (no date), with `### Added|Changed|Fixed|Deprecated|Removed`. Start bullets with the Jira key, and incompatible changes with `**Breaking:**`.
+- `X.Y.Z` is the version CI will release when the PR merges. The root pom holds the last released version (it equals the latest tag), so add one to it: a merge to `master` bumps MINOR and resets PATCH (pom `11.11.0` → `## [11.12.0]`), and a `hotfix/` merge bumps PATCH (`11.11.0` → `## [11.11.1]`). CI copies the section with exactly that heading into the GitHub release notes, so a wrong version gives a release with empty notes.
 - The PR body must replace the template's description placeholder (CI rejects it). Tick the checklist or mark items `~ N/A`. The SonarCloud Quality Gate must pass.
 - GitHub Actions: pin to a full commit SHA with a `# vN` comment, use `persist-credentials: false`, grant least-privilege `permissions:`, and never pass secrets to third-party actions.
