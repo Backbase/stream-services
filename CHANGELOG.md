@@ -1,7 +1,7 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
-## [11.11.0]
+## [11.12.0]
 ### Added
 - MAINT-45266: Ingestion can skip a user who has a change waiting for approval, instead of failing. The skipped user
   gets a warning in the log and in the task history, and the other users are still ingested. Approve or reject the
