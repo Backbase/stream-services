@@ -754,7 +754,7 @@ public class AccessGroupService {
                         userPermissionItem.getUser(), userPermissionItem.getServiceAgreement()
                     );
 
-                    //Convert all persisted permissions, then add the requested ones on top of them
+                    //Convert all persisted permissions, each one is a separate data group combination
                     List<UserAssignedFunctionGroup> permissionItems = new ArrayList<>();
                     existingUserPermissions.forEach(userPermission -> permissionItems.add(
                         new UserAssignedFunctionGroup()
@@ -765,8 +765,22 @@ public class AccessGroupService {
                                     .setServiceAgreementExternalId(
                                         task.getData().getServiceAgreement().getExternalId()))
                                 .toList())));
-                    permissionItems.addAll(userPermissionItem.getPermissionItems());
-                    mergedUserPermissions.setPermissionItems(mergeByFunctionGroup(permissionItems));
+
+                    //Merge each requested function group into its first persisted combination, or add it.
+                    //Skipped when a combination already holds all requested data groups: persisted
+                    //combinations come back in no fixed order, so "first" differs between runs.
+                    mergeByFunctionGroup(userPermissionItem.getPermissionItems()).forEach(requested -> {
+                        List<UserAssignedFunctionGroup> combinations = permissionItems.stream()
+                            .filter(item -> item.getFunctionGroupId().equals(requested.getFunctionGroupId()))
+                            .toList();
+                        if (combinations.isEmpty()) {
+                            permissionItems.add(requested);
+                        } else if (combinations.stream().noneMatch(item -> containsAllDataGroups(item, requested))) {
+                            mergeInto(combinations.getFirst(), requested);
+                        }
+                    });
+
+                    mergedUserPermissions.setPermissionItems(removeRejectedCombinations(permissionItems));
                     return mergedUserPermissions;
                 })
             ).flatMap(userPermission -> enrichUserPermissions(task, userPermission))
@@ -774,9 +788,8 @@ public class AccessGroupService {
     }
 
     /**
-     * Merges permission items into one item per function group, keeping the first occurrence order. Access-control
-     * rejects a request that repeats a data group in a function group, and both the persisted permissions and the
-     * request can hold the same function group more than once.
+     * Merges the requested permission items into one item per function group, keeping the first occurrence order.
+     * Only for the request: persisted items of the same function group are separate data group combinations.
      */
     private static List<UserAssignedFunctionGroup> mergeByFunctionGroup(List<UserAssignedFunctionGroup> items) {
         Map<String, UserAssignedFunctionGroup> byFunctionGroup = new LinkedHashMap<>();
@@ -790,20 +803,58 @@ public class AccessGroupService {
                     .setServiceAgreementExternalId(item.getServiceAgreementExternalId())
                     .setDataGroups(distinctDataGroups(nullableCollectionToStream(item.getDataGroups()))));
             } else {
-                if (merged.getFunctionGroupName() == null) {
-                    merged.setFunctionGroupName(item.getFunctionGroupName());
-                }
-                if (merged.getServiceAgreementId() == null) {
-                    merged.setServiceAgreementId(item.getServiceAgreementId());
-                }
-                if (merged.getServiceAgreementExternalId() == null) {
-                    merged.setServiceAgreementExternalId(item.getServiceAgreementExternalId());
-                }
-                merged.setDataGroups(distinctDataGroups(Stream.concat(merged.getDataGroups().stream(),
-                    nullableCollectionToStream(item.getDataGroups()))));
+                mergeInto(merged, item);
             }
         }
         return new ArrayList<>(byFunctionGroup.values());
+    }
+
+    private static void mergeInto(UserAssignedFunctionGroup target, UserAssignedFunctionGroup source) {
+        if (target.getFunctionGroupName() == null) {
+            target.setFunctionGroupName(source.getFunctionGroupName());
+        }
+        if (target.getServiceAgreementId() == null) {
+            target.setServiceAgreementId(source.getServiceAgreementId());
+        }
+        if (target.getServiceAgreementExternalId() == null) {
+            target.setServiceAgreementExternalId(source.getServiceAgreementExternalId());
+        }
+        target.setDataGroups(distinctDataGroups(Stream.concat(nullableCollectionToStream(target.getDataGroups()),
+            nullableCollectionToStream(source.getDataGroups()))));
+    }
+
+    private static boolean containsAllDataGroups(UserAssignedFunctionGroup item, UserAssignedFunctionGroup requested) {
+        Set<String> dataGroupIds = nullableCollectionToStream(item.getDataGroups())
+            .map(UserAssignedDataGroup::getDataGroupId).collect(Collectors.toSet());
+        return nullableCollectionToStream(requested.getDataGroups())
+            .allMatch(dg -> dataGroupIds.contains(dg.getDataGroupId()));
+    }
+
+    /**
+     * Removes the combinations access-control rejects: a data group repeated in one combination, a function group
+     * with the same data groups twice, and a function group both with and without data groups.
+     */
+    private static List<UserAssignedFunctionGroup> removeRejectedCombinations(List<UserAssignedFunctionGroup> items) {
+        Set<String> functionGroupsWithDataGroups = items.stream()
+            .filter(item -> item.getDataGroups() != null && !item.getDataGroups().isEmpty())
+            .map(UserAssignedFunctionGroup::getFunctionGroupId)
+            .collect(Collectors.toSet());
+        Map<String, Set<Set<String>>> combinationsByFunctionGroup = new HashMap<>();
+        List<UserAssignedFunctionGroup> result = new ArrayList<>();
+        for (UserAssignedFunctionGroup item : items) {
+            List<UserAssignedDataGroup> dataGroups =
+                distinctDataGroups(nullableCollectionToStream(item.getDataGroups()));
+            if (dataGroups.isEmpty() && functionGroupsWithDataGroups.contains(item.getFunctionGroupId())) {
+                continue;
+            }
+            Set<String> dataGroupIds = dataGroups.stream().map(UserAssignedDataGroup::getDataGroupId)
+                .collect(Collectors.toSet());
+            if (combinationsByFunctionGroup.computeIfAbsent(item.getFunctionGroupId(), id -> new HashSet<>())
+                .add(dataGroupIds)) {
+                result.add(item.setDataGroups(dataGroups));
+            }
+        }
+        return result;
     }
 
     private static List<UserAssignedDataGroup> distinctDataGroups(Stream<UserAssignedDataGroup> dataGroups) {
