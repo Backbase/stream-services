@@ -1,6 +1,21 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [11.12.0]
+### Added
+- MAINT-45266: Ingestion can skip a user who has a change waiting for approval, instead of failing. The skipped user
+  gets a warning in the log and in the task history, and the other users are still ingested. Approve or reject the
+  pending change, then ingest again to apply it. Both switches are off by default, so the behavior does not change
+  unless you switch them on:
+  - `backbase.stream.user.management.skip-pending-approvals`: `UserService.updateIdentity` and the identity update
+    after `createOrImportIdentityUser` skip the update when user-manager answers `403` with `APPROVAL_ALREADY_EXISTS`.
+    This affects `LegalEntitySagaV2` and `LegalEntitySaga`.
+  - `backbase.stream.access.control.skip-pending-approvals`: `AccessGroupService.assignPermissionsBatch` skips a batch
+    item that access-control refuses with `400` `There is already pending permission assignment for the given user and
+    service agreement`. This affects `ServiceAgreementSagaV2`, `LegalEntitySaga`, `UpdatedServiceAgreementSaga` and
+    product ingestion.
+  - Every other error still fails the ingestion as before.
+
 ## [11.10.0]
 ### Added
 - TAR-1706 : Investment seed strategies
