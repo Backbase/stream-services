@@ -485,6 +485,77 @@ class AccessGroupServiceTest {
     }
 
     @Test
+    void assignPermissionsBatchMergesFunctionGroupRepeatedInExistingPermissions() {
+        BatchProductGroupTask task = mergeTask();
+        Map<BusinessFunctionGroup, List<BaseProductGroup>> requested = new HashMap<>();
+        requested.put(new BusinessFunctionGroup().id("fg-1").name("fg-name-1").serviceAgreementId("sa-internal-id"),
+            List.of(new BaseProductGroup().internalId("dg-2").name("dg-name-2"),
+                new BaseProductGroup().internalId("dg-3").name("dg-name-3")));
+
+        when(functionGroupServiceApi.getFunctionGroups("sa-internal-id"))
+            .thenReturn(Mono.just(new GetFunctionGroups().functionGroups(List.of())));
+        when(assignPermissionsServiceApi.getUserPermissions("user-internal-id", "sa-internal-id"))
+            .thenReturn(Mono.just(new UserPermissions().permissions(List.of(
+                new UserPermissionItem().functionGroupId("fg-1").dataGroupIds(Set.of("dg-1", "dg-2")),
+                new UserPermissionItem().functionGroupId("fg-1").dataGroupIds(Set.of("dg-2"))))));
+        when(dataGroupServiceApi.bulkSearchDataGroups(any()))
+            .thenReturn(Mono.just(new GetDataGroups().dataGroups(List.of(
+                new DataGroup().id("dg-1").name("dg-name-1").type("ARRANGEMENTS"),
+                new DataGroup().id("dg-2").name("dg-name-2").type("ARRANGEMENTS")))));
+        when(assignPermissionsIntegrationApi.batchUpdateUserPermissions(any())).thenReturn(Flux.empty());
+
+        subject.assignPermissionsBatch(task, Map.of(mergeUser(), requested)).block();
+
+        assertSinglePermission("fg-name-1", Set.of("dg-name-1", "dg-name-2", "dg-name-3"));
+    }
+
+    @Test
+    void assignPermissionsBatchMergesFunctionGroupRepeatedInRequest() {
+        BatchProductGroupTask task = mergeTask();
+        Map<BusinessFunctionGroup, List<BaseProductGroup>> requested = new HashMap<>();
+        requested.put(new BusinessFunctionGroup().id("fg-1").name("fg-name-1").serviceAgreementId("sa-internal-id")
+                .description("first"),
+            List.of(new BaseProductGroup().internalId("dg-1").name("dg-name-1")));
+        requested.put(new BusinessFunctionGroup().id("fg-1").name("fg-name-1").serviceAgreementId("sa-internal-id")
+                .description("second"),
+            List.of(new BaseProductGroup().internalId("dg-1").name("dg-name-1"),
+                new BaseProductGroup().internalId("dg-2").name("dg-name-2")));
+
+        when(functionGroupServiceApi.getFunctionGroups("sa-internal-id"))
+            .thenReturn(Mono.just(new GetFunctionGroups().functionGroups(List.of())));
+        when(assignPermissionsServiceApi.getUserPermissions("user-internal-id", "sa-internal-id"))
+            .thenReturn(Mono.just(new UserPermissions().permissions(List.of())));
+        when(assignPermissionsIntegrationApi.batchUpdateUserPermissions(any())).thenReturn(Flux.empty());
+
+        subject.assignPermissionsBatch(task, Map.of(mergeUser(), requested)).block();
+
+        assertSinglePermission("fg-name-1", Set.of("dg-name-1", "dg-name-2"));
+    }
+
+    private static BatchProductGroupTask mergeTask() {
+        BatchProductGroupTask task = new BatchProductGroupTask().data(new BatchProductGroup().serviceAgreement(
+            new ServiceAgreement().externalId("sa-external-id").internalId("sa-internal-id")));
+        task.setIngestionMode(BatchProductIngestionMode.UPSERT);
+        return task;
+    }
+
+    private static User mergeUser() {
+        return new User().internalId("user-internal-id").externalId("user-external-id");
+    }
+
+    private void assertSinglePermission(String functionGroupName, Set<String> dataGroupNames) {
+        ArgumentCaptor<List<AssignUserPermissionsBatch>> captor = ArgumentCaptor.forClass(List.class);
+        verify(assignPermissionsIntegrationApi).batchUpdateUserPermissions(captor.capture());
+        var permissions = captor.getValue().getFirst().getPermissions();
+        assertEquals(1, permissions.size());
+        assertEquals(functionGroupName, permissions.getFirst().getFunctionGroup().getName());
+        List<String> names = permissions.getFirst().getDataGroups().stream().map(DataGroupNameIdentifier::getName)
+            .toList();
+        assertEquals(dataGroupNames.size(), names.size());
+        assertEquals(dataGroupNames, Set.copyOf(names));
+    }
+
+    @Test
     void assignPermissionsBatch() {
         // Given
         BatchProductGroupTask batchProductGroupTask = new BatchProductGroupTask().data(
@@ -629,8 +700,6 @@ class AccessGroupServiceTest {
         when(assignPermissionsServiceApi.getUserPermissions("user-internal-id", "sa-internal-id"))
             .thenReturn(Mono.just(new UserPermissions().permissions(List.of(
                 new UserPermissionItem().functionGroupId("reference-id").dataGroupIds(Set.of("data-group-id-1"))))));
-        when(functionGroupServiceApi.bulkSearchFunctionGroups(any()))
-            .thenReturn(Mono.just(new GetFunctionGroups().functionGroups(List.of(reference))));
         when(serviceAgreementServiceApi.getServiceAgreementById("master-sa-internal-id"))
             .thenReturn(Mono.just(
                 new com.backbase.accesscontrol.serviceagreement.api.service.v1.model.ServiceAgreement()

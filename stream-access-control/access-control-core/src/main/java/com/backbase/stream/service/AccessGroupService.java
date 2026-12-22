@@ -2,6 +2,7 @@ package com.backbase.stream.service;
 
 import static com.backbase.stream.legalentity.model.ServiceAgreementUserAction.ActionEnum.ADD;
 import static com.backbase.stream.legalentity.model.ServiceAgreementUserAction.ActionEnum.REMOVE;
+import static com.backbase.stream.product.utils.StreamUtils.nullableCollectionToStream;
 
 import com.backbase.accesscontrol.assignpermissions.api.integration.v1.model.AssignUserPermissionsBatch;
 import com.backbase.accesscontrol.assignpermissions.api.service.v1.AssignPermissionsApi;
@@ -85,6 +86,7 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -752,53 +754,61 @@ public class AccessGroupService {
                         userPermissionItem.getUser(), userPermissionItem.getServiceAgreement()
                     );
 
-                    if (existingUserPermissions.isEmpty()) {
-                        mergedUserPermissions.setPermissionItems(userPermissionItem.getPermissionItems());
-                    } else {
-                        //Convert all persisted permissions and adding them to final merged list
-                        existingUserPermissions.forEach(userPermission -> {
-                            Set<String> dataGroupIds = new HashSet<>();
-                            if (userPermission.getDataGroupIds() != null) {
-                                dataGroupIds.addAll(userPermission.getDataGroupIds());
-                            }
-                            UserAssignedFunctionGroup functionGroup = new UserAssignedFunctionGroup()
-                                .setFunctionGroupId(userPermission.getFunctionGroupId())
-                                .setDataGroups(dataGroupIds.stream().map(dg -> new UserAssignedDataGroup()
+                    //Convert all persisted permissions, then add the requested ones on top of them
+                    List<UserAssignedFunctionGroup> permissionItems = new ArrayList<>();
+                    existingUserPermissions.forEach(userPermission -> permissionItems.add(
+                        new UserAssignedFunctionGroup()
+                            .setFunctionGroupId(userPermission.getFunctionGroupId())
+                            .setDataGroups(nullableCollectionToStream(userPermission.getDataGroupIds())
+                                .map(dg -> new UserAssignedDataGroup()
                                     .setDataGroupId(dg)
-                                    .setServiceAgreementExternalId(task.getData().getServiceAgreement().getExternalId())
-                                ).collect(Collectors.toList()));
-
-                            mergedUserPermissions.getPermissionItems().add(functionGroup);
-                        });
-
-                        //process requested permissions on top of existing ones
-                        userPermissionItem.getPermissionItems().forEach(requestFunctionDataGroup -> {
-
-                            Optional<UserAssignedFunctionGroup> mergedFunctionGroupOptional =
-                                mergedUserPermissions.getPermissionItems().stream()
-                                    .filter(
-                                        mergedFunctionDataGroup -> mergedFunctionDataGroup.getFunctionGroupId()
-                                            .equals(requestFunctionDataGroup.getFunctionGroupId()))
-                                    .findFirst();
-
-                            mergedFunctionGroupOptional.ifPresentOrElse(mergedFunctionGroup ->
-                                    // If requested function group is already ingested, merge the request and existing function group
-                                    mergedFunctionGroup.setDataGroups(
-                                        Stream.concat(mergedFunctionGroup.getDataGroups().stream(),
-                                                requestFunctionDataGroup.getDataGroups().stream().filter(dg ->
-                                                    mergedFunctionGroup.getDataGroups().stream()
-                                                        .noneMatch(mergedDg -> mergedDg.getDataGroupId()
-                                                            .equals(dg.getDataGroupId()))
-                                                ))
-                                            .toList()),
-                                // otherwise we should copy the function group from the request completely
-                                () -> mergedUserPermissions.getPermissionItems().add(requestFunctionDataGroup));
-                        });
-                    }
+                                    .setServiceAgreementExternalId(
+                                        task.getData().getServiceAgreement().getExternalId()))
+                                .toList())));
+                    permissionItems.addAll(userPermissionItem.getPermissionItems());
+                    mergedUserPermissions.setPermissionItems(mergeByFunctionGroup(permissionItems));
                     return mergedUserPermissions;
                 })
             ).flatMap(userPermission -> enrichUserPermissions(task, userPermission))
             .collectList();
+    }
+
+    /**
+     * Merges permission items into one item per function group, keeping the first occurrence order. Access-control
+     * rejects a request that repeats a data group in a function group, and both the persisted permissions and the
+     * request can hold the same function group more than once.
+     */
+    private static List<UserAssignedFunctionGroup> mergeByFunctionGroup(List<UserAssignedFunctionGroup> items) {
+        Map<String, UserAssignedFunctionGroup> byFunctionGroup = new LinkedHashMap<>();
+        for (UserAssignedFunctionGroup item : items) {
+            UserAssignedFunctionGroup merged = byFunctionGroup.get(item.getFunctionGroupId());
+            if (merged == null) {
+                byFunctionGroup.put(item.getFunctionGroupId(), new UserAssignedFunctionGroup()
+                    .setFunctionGroupId(item.getFunctionGroupId())
+                    .setFunctionGroupName(item.getFunctionGroupName())
+                    .setServiceAgreementId(item.getServiceAgreementId())
+                    .setServiceAgreementExternalId(item.getServiceAgreementExternalId())
+                    .setDataGroups(distinctDataGroups(nullableCollectionToStream(item.getDataGroups()))));
+            } else {
+                if (merged.getFunctionGroupName() == null) {
+                    merged.setFunctionGroupName(item.getFunctionGroupName());
+                }
+                if (merged.getServiceAgreementId() == null) {
+                    merged.setServiceAgreementId(item.getServiceAgreementId());
+                }
+                if (merged.getServiceAgreementExternalId() == null) {
+                    merged.setServiceAgreementExternalId(item.getServiceAgreementExternalId());
+                }
+                merged.setDataGroups(distinctDataGroups(Stream.concat(merged.getDataGroups().stream(),
+                    nullableCollectionToStream(item.getDataGroups()))));
+            }
+        }
+        return new ArrayList<>(byFunctionGroup.values());
+    }
+
+    private static List<UserAssignedDataGroup> distinctDataGroups(Stream<UserAssignedDataGroup> dataGroups) {
+        Set<String> seen = new HashSet<>();
+        return dataGroups.filter(dg -> seen.add(dg.getDataGroupId())).collect(Collectors.toCollection(ArrayList::new));
     }
 
     private Mono<UserWithPermissions> enrichUserPermissions(BatchProductGroupTask task,
