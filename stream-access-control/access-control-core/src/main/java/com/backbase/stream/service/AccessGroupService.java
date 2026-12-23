@@ -86,7 +86,6 @@ import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -584,7 +583,7 @@ public class AccessGroupService {
         List<UserWithPermissions> request = usersPermissions.keySet().stream()
             .map(user -> new UserWithPermissions(
                 user, task.getData().getServiceAgreement(),
-                usersPermissions.get(user).keySet().stream()
+                removeRejectedCombinations(usersPermissions.get(user).keySet().stream()
                     .map(bfg -> new UserAssignedFunctionGroup()
                         .setFunctionGroupId(bfg.getId())
                         .setFunctionGroupName(bfg.getName())
@@ -597,7 +596,7 @@ public class AccessGroupService {
                                 //a data group cannot be assigned across service agreements
                                 .setServiceAgreementExternalId(task.getData().getServiceAgreement().getExternalId()))
                             .collect(Collectors.toList())))
-                    .collect(Collectors.toList())))
+                    .collect(Collectors.toList()))))
             .collect(Collectors.toList());
 
         return Mono.just(request)
@@ -766,11 +765,13 @@ public class AccessGroupService {
                                         task.getData().getServiceAgreement().getExternalId()))
                                 .toList())));
 
-                    //Merge each requested function group into its first persisted combination, or add it.
+                    //Merge each requested combination into the first persisted one of its function group. Without a
+                    //persisted one, add it as is: requested combinations are never merged with each other.
                     //Skipped when a combination already holds all requested data groups: persisted
                     //combinations come back in no fixed order, so "first" differs between runs.
-                    mergeByFunctionGroup(userPermissionItem.getPermissionItems()).forEach(requested -> {
-                        List<UserAssignedFunctionGroup> combinations = permissionItems.stream()
+                    List<UserAssignedFunctionGroup> persistedItems = List.copyOf(permissionItems);
+                    userPermissionItem.getPermissionItems().forEach(requested -> {
+                        List<UserAssignedFunctionGroup> combinations = persistedItems.stream()
                             .filter(item -> item.getFunctionGroupId().equals(requested.getFunctionGroupId()))
                             .toList();
                         if (combinations.isEmpty()) {
@@ -785,28 +786,6 @@ public class AccessGroupService {
                 })
             ).flatMap(userPermission -> enrichUserPermissions(task, userPermission))
             .collectList();
-    }
-
-    /**
-     * Merges the requested permission items into one item per function group, keeping the first occurrence order.
-     * Only for the request: persisted items of the same function group are separate data group combinations.
-     */
-    private static List<UserAssignedFunctionGroup> mergeByFunctionGroup(List<UserAssignedFunctionGroup> items) {
-        Map<String, UserAssignedFunctionGroup> byFunctionGroup = new LinkedHashMap<>();
-        for (UserAssignedFunctionGroup item : items) {
-            UserAssignedFunctionGroup merged = byFunctionGroup.get(item.getFunctionGroupId());
-            if (merged == null) {
-                byFunctionGroup.put(item.getFunctionGroupId(), new UserAssignedFunctionGroup()
-                    .setFunctionGroupId(item.getFunctionGroupId())
-                    .setFunctionGroupName(item.getFunctionGroupName())
-                    .setServiceAgreementId(item.getServiceAgreementId())
-                    .setServiceAgreementExternalId(item.getServiceAgreementExternalId())
-                    .setDataGroups(distinctDataGroups(nullableCollectionToStream(item.getDataGroups()))));
-            } else {
-                mergeInto(merged, item);
-            }
-        }
-        return new ArrayList<>(byFunctionGroup.values());
     }
 
     private static void mergeInto(UserAssignedFunctionGroup target, UserAssignedFunctionGroup source) {
@@ -825,9 +804,9 @@ public class AccessGroupService {
 
     private static boolean containsAllDataGroups(UserAssignedFunctionGroup item, UserAssignedFunctionGroup requested) {
         Set<String> dataGroupIds = nullableCollectionToStream(item.getDataGroups())
-            .map(UserAssignedDataGroup::getDataGroupId).collect(Collectors.toSet());
+            .map(AccessGroupService::dataGroupKey).collect(Collectors.toSet());
         return nullableCollectionToStream(requested.getDataGroups())
-            .allMatch(dg -> dataGroupIds.contains(dg.getDataGroupId()));
+            .allMatch(dg -> dataGroupIds.contains(dataGroupKey(dg)));
     }
 
     /**
@@ -837,19 +816,19 @@ public class AccessGroupService {
     private static List<UserAssignedFunctionGroup> removeRejectedCombinations(List<UserAssignedFunctionGroup> items) {
         Set<String> functionGroupsWithDataGroups = items.stream()
             .filter(item -> item.getDataGroups() != null && !item.getDataGroups().isEmpty())
-            .map(UserAssignedFunctionGroup::getFunctionGroupId)
+            .map(AccessGroupService::functionGroupKey)
             .collect(Collectors.toSet());
         Map<String, Set<Set<String>>> combinationsByFunctionGroup = new HashMap<>();
         List<UserAssignedFunctionGroup> result = new ArrayList<>();
         for (UserAssignedFunctionGroup item : items) {
             List<UserAssignedDataGroup> dataGroups =
                 distinctDataGroups(nullableCollectionToStream(item.getDataGroups()));
-            if (dataGroups.isEmpty() && functionGroupsWithDataGroups.contains(item.getFunctionGroupId())) {
+            if (dataGroups.isEmpty() && functionGroupsWithDataGroups.contains(functionGroupKey(item))) {
                 continue;
             }
-            Set<String> dataGroupIds = dataGroups.stream().map(UserAssignedDataGroup::getDataGroupId)
+            Set<String> dataGroupIds = dataGroups.stream().map(AccessGroupService::dataGroupKey)
                 .collect(Collectors.toSet());
-            if (combinationsByFunctionGroup.computeIfAbsent(item.getFunctionGroupId(), id -> new HashSet<>())
+            if (combinationsByFunctionGroup.computeIfAbsent(functionGroupKey(item), key -> new HashSet<>())
                 .add(dataGroupIds)) {
                 result.add(item.setDataGroups(dataGroups));
             }
@@ -859,7 +838,18 @@ public class AccessGroupService {
 
     private static List<UserAssignedDataGroup> distinctDataGroups(Stream<UserAssignedDataGroup> dataGroups) {
         Set<String> seen = new HashSet<>();
-        return dataGroups.filter(dg -> seen.add(dg.getDataGroupId())).collect(Collectors.toCollection(ArrayList::new));
+        return dataGroups.filter(dg -> seen.add(dataGroupKey(dg))).collect(Collectors.toCollection(ArrayList::new));
+    }
+
+    /**
+     * The id, or the name when the caller did not set the id: access-control gets only the name.
+     */
+    private static String functionGroupKey(UserAssignedFunctionGroup item) {
+        return item.getFunctionGroupId() != null ? item.getFunctionGroupId() : item.getFunctionGroupName();
+    }
+
+    private static String dataGroupKey(UserAssignedDataGroup dataGroup) {
+        return dataGroup.getDataGroupId() != null ? dataGroup.getDataGroupId() : dataGroup.getDataGroupName();
     }
 
     private Mono<UserWithPermissions> enrichUserPermissions(BatchProductGroupTask task,
@@ -871,28 +861,30 @@ public class AccessGroupService {
 
             .flatMap(userWithPermissions -> {
                 //fetch missing function group name and service agreement id
-                Set<String> functionGroupIdsWithMissingName = userWithPermissions.getPermissionItems().stream()
-                    .filter(item -> item.getFunctionGroupName() == null)
+                Set<String> functionGroupIdsToFetch = userWithPermissions.getPermissionItems().stream()
+                    .filter(item -> item.getFunctionGroupName() == null || item.getServiceAgreementId() == null)
                     .map(UserAssignedFunctionGroup::getFunctionGroupId)
                     .collect(Collectors.toSet());
 
-                if (!functionGroupIdsWithMissingName.isEmpty()) {
-                    log.info("Fetching missing function group names for ids: {}",
-                        String.join(",", functionGroupIdsWithMissingName));
-                    return Mono.just(functionGroupIdsWithMissingName)
+                if (!functionGroupIdsToFetch.isEmpty()) {
+                    log.info("Fetching missing function group names and service agreement ids for ids: {}",
+                        String.join(",", functionGroupIdsToFetch));
+                    return Mono.just(functionGroupIdsToFetch)
                         .flatMapMany(this::getAllFunctionGroups)
                         .onErrorResume(WebClientResponseException.class, throwable -> Mono.error(
                             new StreamTaskException(task, throwable,
                                 "Failed to fetch Function Group Details for functionGroupIds: " + String.join(",",
-                                    functionGroupIdsWithMissingName))))
+                                    functionGroupIdsToFetch))))
                         .collectMap(FunctionGroupItem::getId, Function.identity())
                         .flatMap(functionGroupItemMap -> {
                             userWithPermissions.getPermissionItems().forEach(item -> {
-                                if (item.getFunctionGroupName() == null) {
-                                    FunctionGroupItem functionGroupItem = functionGroupItemMap.get(
-                                        item.getFunctionGroupId());
-                                    if (functionGroupItem != null) {
+                                FunctionGroupItem functionGroupItem = functionGroupItemMap.get(
+                                    item.getFunctionGroupId());
+                                if (functionGroupItem != null) {
+                                    if (item.getFunctionGroupName() == null) {
                                         item.setFunctionGroupName(functionGroupItem.getName());
+                                    }
+                                    if (item.getServiceAgreementId() == null) {
                                         item.setServiceAgreementId(functionGroupItem.getServiceAgreementId());
                                     }
                                 }

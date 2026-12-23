@@ -4,10 +4,11 @@ All notable changes to this project will be documented in this file.
 ## [11.13.0]
 ### Fixed
 - MAINT-45931: Permission assignment no longer fails with `Data groups cannot be duplicated in scope of a single function
-  group` when merging the ingested permissions with the ones a user already has produces the same data group
-  combination twice, or when the ingested data repeats a function group for a user. `AccessGroupService` now merges a
-  function group repeated in the request, and drops repeated combinations before sending. Distinct data group
-  combinations a user already has are kept.
+  group` when the ingested permissions, alone or merged with the ones a user already has, contain the same data group
+  or the same data group combination twice. `AccessGroupService` now drops the duplicates before sending, both when
+  function groups are upserted and when they are replaced. Distinct data group combinations are kept.
+- MAINT-45931: Permission assignment no longer fails with a `NullPointerException` when a requested function group has
+  no service agreement id. The id is now looked up.
 
 ## [11.12.0]
 ### Added
