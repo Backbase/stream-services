@@ -1,6 +1,15 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [11.13.0]
+### Fixed
+- MAINT-45931: Permission assignment no longer fails with `Data groups cannot be duplicated in scope of a single function
+  group` when the ingested permissions, alone or merged with the ones a user already has, contain the same data group
+  or the same data group combination twice. `AccessGroupService` now drops the duplicates before sending, both when
+  function groups are upserted and when they are replaced. Distinct data group combinations are kept.
+- MAINT-45931: Permission assignment no longer fails with a `NullPointerException` when a requested function group has
+  no service agreement id. The id is now looked up.
+
 ## [11.12.0]
 ### Added
 - MAINT-45266: Ingestion can skip a user who has a change waiting for approval, instead of failing. The skipped user
