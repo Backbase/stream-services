@@ -4,7 +4,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.0.5</version>
+        <version>4.1.4</version>
         <relativePath/>
     </parent>
     <groupId>com.backbase.stream</groupId>
@@ -104,7 +104,7 @@
         <sonar.java.codeCoveragePlugin>jacoco</sonar.java.codeCoveragePlugin>
         <sonar.sources>${project.basedir}/src/main/</sonar.sources>
         <sonar.tests>${project.basedir}/src/test/</sonar.tests>
-        <ssdk.version>22.0.0</ssdk.version>
+        <ssdk.version>22.0.3</ssdk.version>
         <sortpom-maven-plugin.version>3.3.0</sortpom-maven-plugin.version>
         <ssdk-checkstyle-config.version>1.0.22</ssdk-checkstyle-config.version>
         <velocity.version>1.7</velocity.version>
@@ -118,11 +118,6 @@
                 <version>${ssdk.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
-            </dependency>
-            <dependency>
-                <groupId>com.azure</groupId>
-                <artifactId>azure-messaging-servicebus</artifactId>
-                <version>7.17.6</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

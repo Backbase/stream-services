@@ -272,7 +272,7 @@ public class PaymentOrderUnitOfWorkExecutor extends UnitOfWorkExecutor<PaymentOr
         paymentOrderPostFilterRequest.setAccessFilters(accessFilters);
         paymentOrderPostFilterRequest.setStatuses(FILTER);
 
-        return paymentOrdersApi.postFilterPaymentOrders(null, null, null, null, null, null, null, null, null,
+        return paymentOrdersApi.postFilterPaymentOrders(null, null, null, null, null, null, null, null, null, null,
                         null, null, null, null, null, null, null, null, currentCount / PAGE_SIZE, PAGE_SIZE, null,
                         null, paymentOrderPostFilterRequest)
                 .retryWhen(fixedDelay(3, Duration.of(2000, MILLIS)).filter(
