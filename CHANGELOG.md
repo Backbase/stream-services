@@ -1,6 +1,17 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [11.14.0]
+### Changed
+- Upgrade to SSDK 22.0.3 (Spring Boot 4.1.4) and Backbase BOM 2026.10
+- Upgrade Spring Cloud to 2025.1.4, ActiveMQ to 6.2.10 and Testcontainers to 2.0.5 to match SSDK 22.0.3. `stream-starter`
+  now uses Spring Boot 4.1.4 as its parent
+- Remove the `user-manager`, `customer-profile` and `azure-messaging-servicebus` version overrides. Backbase BOM and SSDK
+  manage these versions
+- Composition specs reference transaction-manager-service-api v4.4.0 and payment-order-service-api v3.26.0
+- SSDK 22.0.3 no longer brings `spring-boot-webtestclient` and `spring-boot-webflux-test` in transitively. Projects that use
+  `@AutoConfigureWebTestClient` or `@WebFluxTest` must declare them as test dependencies
+
 ## [11.13.0]
 ### Fixed
 - MAINT-45931: Permission assignment no longer fails with `Data groups cannot be duplicated in scope of a single function

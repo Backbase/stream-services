@@ -99,6 +99,8 @@ public class TransactionServiceImpl implements TransactionService {
             null, // xTransactionsServiceAgreementId
             transactionsQuery.getAmountGreaterThan(),
             transactionsQuery.getAmountLessThan(),
+            null, // valueDateGreaterThan
+            null, // valueDateLessThan
             transactionsQuery.getTypes(),
             transactionsQuery.getDescription(),
             transactionsQuery.getReference(),
