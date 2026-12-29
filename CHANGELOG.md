@@ -1,10 +1,6 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
-## [11.14.0]
-### Fixed
-- Release after failed credentials were fixed. 
-
 ## [11.13.0]
 ### Fixed
 - MAINT-45931: Permission assignment no longer fails with `Data groups cannot be duplicated in scope of a single function
