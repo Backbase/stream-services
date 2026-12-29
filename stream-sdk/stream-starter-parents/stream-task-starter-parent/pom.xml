@@ -22,7 +22,7 @@
         <docker.scs.kafka>provided</docker.scs.kafka>
         <docker.scs.azure>provided</docker.scs.azure>
 
-        <spring-cloud.version>2025.1.1</spring-cloud.version>
+        <spring-cloud.version>2025.1.4</spring-cloud.version>
     </properties>
 
     <dependencyManagement>

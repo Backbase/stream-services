@@ -5,7 +5,7 @@
     <parent>
         <groupId>com.backbase.buildingblocks</groupId>
         <artifactId>backbase-parent</artifactId>
-        <version>22.0.0</version>
+        <version>22.0.3</version>
         <relativePath/>
     </parent>
 
@@ -41,8 +41,8 @@
 
     <properties>
         <java.version>25</java.version>
-        <ssdk.version>22.0.0</ssdk.version>
-        <backbase-bom.version>2026.09.2-LTS</backbase-bom.version>
+        <ssdk.version>22.0.3</ssdk.version>
+        <backbase-bom.version>2026.10</backbase-bom.version>
         <boat-maven-plugin.version>0.19.1</boat-maven-plugin.version>
         <backbase.portfolio.version>4.7.0</backbase.portfolio.version>
         <org.jetbrainsannotations.version>26.1.0</org.jetbrainsannotations.version>
