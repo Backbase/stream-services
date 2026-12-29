@@ -243,7 +243,7 @@ public class LegalEntitySagaV2 extends HelperProcessor implements StreamTaskExec
 
     @Override
     public Mono<LegalEntityTaskV2> rollBack(LegalEntityTaskV2 streamTask) {
-        // GET CREATED AND EVENTS AND CALL DELETE ENDPOINTS IN REVERSE
+        // GET CREATED AND EVENTS AND CALL THE DELETE ENDPOINTS IN REVERSE
         return Mono.just(streamTask);
     }
 
